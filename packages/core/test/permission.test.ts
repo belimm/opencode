@@ -156,6 +156,15 @@ test("grants artifact_publish only through an allow that names it", () => {
   expect(Permission.evaluate("read", "src/index.ts", [all]).effect).toBe("allow")
 })
 
+test("asks before a command runs outside the sandbox even under a blanket allow", () => {
+  const all = { action: "*", resource: "*", effect: "allow" } as const
+  const outside = (...rules: Permission.Rule[]) =>
+    Permission.evaluate("shell_unsandboxed", "rm -rf build", rules).effect
+  expect(outside(all)).toBe("ask")
+  expect(outside(all, { action: "shell", resource: "*", effect: "allow" })).toBe("ask")
+  expect(outside(all, { action: "shell_unsandboxed", resource: "*", effect: "deny" })).toBe("deny")
+})
+
 test("leaves artifact_publish out of the rules a blanket allow scopes", () => {
   const policy = Permission.Policy.fromRules([{ action: "*", resource: "console:*", effect: "allow" }])
   expect(Permission.Policy.scopedRules(policy, "artifact_publish")).toEqual([])

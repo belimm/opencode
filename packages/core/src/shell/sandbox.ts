@@ -51,7 +51,9 @@ export type Policy = {
 export const Status = Schema.Struct({
   active: Schema.Boolean,
   network: Schema.optionalKey(Schema.Literals(["on", "off"])),
-  // Why the command ran without the sandbox, in words the user reads.
+  // Set when the user approved this one command to run without the sandbox.
+  escalated: Schema.optionalKey(Schema.Boolean),
+  // Why the command ran without the sandbox, in words the user reads. For an approved one, the reason it gave.
   reason: Schema.optionalKey(Schema.String),
 })
 export type Status = typeof Status.Type
@@ -60,6 +62,17 @@ const decodeStatus = Schema.decodeUnknownOption(Status)
 
 /** The status `Shell.create` kept for a shell, when its caller asked for the sandbox. */
 export const status = (metadata: Shell.Metadata) => Option.getOrUndefined(decodeStatus(metadata.sandbox))
+
+// What the system says when Seatbelt refuses an operation. Other refusals say it too.
+const refusal = "Operation not permitted"
+
+/** What a model is told when a confined command failed and printed a refusal. */
+export const blockedNotice =
+  'The macOS sandbox may have blocked part of this command ("Operation not permitted"). A sandboxed command can write only inside the project, temp folders and package caches, and cannot read credential folders. If the blocked step is needed, call the tool again with unsandboxed: true and a reason; the user is asked to approve it.'
+
+/** Whether a finished command ran confined, failed, and printed a refusal. */
+export const blocked = (output: { readonly output: string; readonly exit?: number; readonly sandbox?: Status }) =>
+  output.sandbox?.active === true && output.exit !== 0 && output.output.includes(refusal)
 
 // Why a command ran without the sandbox its caller asked for. The user reads these.
 export const reasons = {

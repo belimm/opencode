@@ -46,6 +46,9 @@ const INTERRUPT_WAIT = "500 millis"
 const BACKGROUND_INSTRUCTION =
   "You will be notified automatically when the command finishes. The notification will include the command's output. Unless the user explicitly asks otherwise, DO NOT poll for completion, even if you need the final result to continue. Repeatedly sleeping and reading or searching the output file is polling, not useful work. You may read the current output if it lets you do useful work now, but do not repeatedly check it while waiting for the command to finish. Keep working on anything that does not depend on the result. If you have nothing else to do, end your response; you will be resumed automatically when the command finishes."
 
+const SANDBOX_INSTRUCTION =
+  'Commands run in a macOS sandbox: they can write only inside the project, temp folders and package caches, cannot read credential folders such as ~/.ssh, and do not receive credential-named environment variables. If a command fails with "Operation not permitted" because of this and that step is needed, call the tool again with unsandboxed: true and a reason; the user is asked to approve each such command.'
+
 /** What a backgrounded command's result tells the model, once `wait` can block on it. */
 export const backgroundInstruction = (wait: boolean) =>
   wait
@@ -65,10 +68,11 @@ const OS =
       : process.platform === "linux"
         ? "Linux"
         : process.platform
-const description = (shell?: string, codeMode = false, codeModeTimeout = false, persistent = false) =>
+const description = (shell?: string, codeMode = false, codeModeTimeout = false, persistent = false, sandbox = false) =>
   [
     "Execute a shell command and return its output.",
     ...(shell ? [`Commands run on ${OS} using ${shell}.`] : []),
+    ...(sandbox ? [SANDBOX_INSTRUCTION] : []),
     "Quote file paths containing spaces or special characters.",
     "Prefer dedicated tools over shell commands when possible.",
     "When output is large, the full result is saved to a file and a truncated preview is returned.",
@@ -90,6 +94,20 @@ const description = (shell?: string, codeMode = false, codeModeTimeout = false, 
 
 const withPersistent = <Fields extends Schema.Struct.Fields>(base: Schema.Struct<Fields>) =>
   Schema.Struct({ ...base.fields, ...ShellPersistent.inputFields })
+
+// Offered only while the sandbox is on.
+const SandboxInput = Schema.Struct({
+  unsandboxed: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Set to true to run this one command outside the macOS sandbox, when the sandbox blocked a step that is needed. The user is asked to approve every such command.",
+  }),
+  reason: Schema.optionalKey(Schema.String).annotate({
+    description: "With unsandboxed: one sentence telling the user why this command has to run outside the sandbox.",
+  }),
+})
+
+const withSandbox = <Fields extends Schema.Struct.Fields>(base: Schema.Struct<Fields>) =>
+  Schema.Struct({ ...base.fields, ...SandboxInput.fields })
 
 const input = (wait: boolean, persistent = false) => {
   const base = Schema.Struct({
@@ -121,7 +139,7 @@ const CodeModePersistentInput = withPersistent(CodeModeInput)
 
 const CodeModePersistentTimeoutInput = withPersistent(CodeModeTimeoutInput)
 
-type StartInput = typeof Input.Type & ShellPersistent.Marker
+type StartInput = typeof Input.Type & ShellPersistent.Marker & typeof SandboxInput.Type
 
 const StructuredOutput = Schema.Struct({
   shellID: Schema.optionalKey(Schema.String).annotate({
@@ -184,7 +202,12 @@ type Output = ReturnType<typeof ShellResult.output> & {
 
 const resultMessages = (output: Output, wait: boolean, timeout?: number) => {
   const notice = output.status === "running" ? backgroundInstruction(wait) : ShellResult.notice(output, timeout)
-  return [output.output || ShellResult.noOutput(output.exit), ...(notice ? [notice] : [])]
+  const blocked = output.status === "running" ? undefined : ShellResult.sandboxNotice(output)
+  return [
+    output.output || ShellResult.noOutput(output.exit),
+    ...(notice ? [notice] : []),
+    ...(blocked ? [blocked] : []),
+  ]
 }
 
 const toolResult = (output: Output, wait: boolean, timeout?: number) => {
@@ -674,7 +697,34 @@ export const Plugin = {
                   callID: context.id,
                 },
                 // Only the shell tool opts in: every other caller of `Shell.create` runs its command unconfined.
-                ...(state.shell_sandbox.enabled ? { sandbox: { tempRoots: [os.tmpdir(), "/tmp"] } } : {}),
+                ...(state.shell_sandbox.enabled
+                  ? {
+                      sandbox: {
+                        tempRoots: [os.tmpdir(), "/tmp"],
+                        ...(input.unsandboxed === true
+                          ? {
+                              unsandboxed: {
+                                reason: input.reason ?? "",
+                                // Never saved and always asked: each command outside the sandbox is the user's
+                                // call. A stop while the question is open ends the call before any command starts.
+                                approve: restore(
+                                  Effect.raceFirst(
+                                    permission.assert({
+                                      action: "shell_unsandboxed",
+                                      resources: [input.command],
+                                      save: undefined,
+                                      metadata: { required: true, command: input.command, reason: input.reason },
+                                      ...Permission.invocation(context),
+                                    }),
+                                    stoppedBeforeStart,
+                                  ),
+                                ),
+                              },
+                            }
+                          : {}),
+                      },
+                    }
+                  : {}),
               },
               (invocation) =>
                 Effect.gen(function* () {
@@ -941,6 +991,17 @@ export const Plugin = {
         const state = flags.current()
         const codeModeTimeout = state.codemode_shell_timeout.enabled
         const join = state.subagent_join.enabled
+        // Whether commands are expected to run confined. A machine where the probe fails still offers the inputs;
+        // there every command says in its own result that it was not confined.
+        const sandbox = state.shell_sandbox.enabled && process.platform === "darwin"
+        const codeModeInput = join
+          ? codeModeTimeout
+            ? CodeModePersistentTimeoutInput
+            : CodeModePersistentInput
+          : codeModeTimeout
+            ? CodeModeTimeoutInput
+            : CodeModeInput
+        const directInput = input(waitOffered(flags), join)
         editor.add({
           name,
           // With full_codemode, shell is allowed in Code Mode and pinned so the catalog always lists it.
@@ -948,20 +1009,14 @@ export const Plugin = {
             ? {
                 codemode: {
                   pinned: true,
-                  description: description(shellName, true, codeModeTimeout, join),
-                  input: join
-                    ? codeModeTimeout
-                      ? CodeModePersistentTimeoutInput
-                      : CodeModePersistentInput
-                    : codeModeTimeout
-                      ? CodeModeTimeoutInput
-                      : CodeModeInput,
+                  description: description(shellName, true, codeModeTimeout, join, sandbox),
+                  input: sandbox ? withSandbox(codeModeInput) : codeModeInput,
                   ...(join ? {} : codeModeTimeout ? { output: CodeModeOutput } : {}),
                 },
               }
             : { codemode: false },
-          description: description(shellName, false, false, join),
-          input: input(waitOffered(flags), join),
+          description: description(shellName, false, false, join, sandbox),
+          input: sandbox ? withSandbox(directInput) : directInput,
           output: StructuredOutput,
           execute,
         })

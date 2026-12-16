@@ -77,7 +77,7 @@ export const ToolCall = Schema.Struct({
 })
 export type ToolCall = typeof ToolCall.Type
 
-type CreateInput = Shell.CreateInput & {
+type CreateInput<E = never, R = never> = Shell.CreateInput & {
   shell?: string
   toolCall?: ToolCall
   // A call waits on the command; a restart moves it to the background and drops its timeout deadline.
@@ -90,7 +90,12 @@ type CreateInput = Shell.CreateInput & {
   // Runs a local command in the macOS sandbox, where it can write to the project, these temp roots and what the
   // settings add. Unset runs it unconfined, and so does a machine the sandbox does not work on: `metadata.sandbox`
   // then says why.
-  sandbox?: { readonly tempRoots: readonly string[] }
+  sandbox?: {
+    readonly tempRoots: readonly string[]
+    // Asks for this one command to run without the sandbox. `approve` runs before anything else, and only where
+    // the command would have been confined; the command starts only if it succeeds.
+    readonly unsandboxed?: { readonly reason: string; readonly approve: Effect.Effect<void, E, R> }
+  }
 }
 
 // What a server needs to take a daemon-run command back after a restart, kept in the daemon's metadata.
@@ -161,7 +166,7 @@ type RunCreateInput = {
  */
 export interface Interface {
   readonly create: <E = never, R = never>(
-    input: CreateInput,
+    input: CreateInput<E, R>,
     before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
   ) => Effect.Effect<Shell.Info, E | AppProcess.AppProcessError, R>
   // Currently running commands only; exited shells are retained for get/output but excluded here.
@@ -974,14 +979,18 @@ const layer = () =>
         ),
       )
       // Whether a command whose caller wants it confined is, and with what limits. Where the sandbox is unavailable
-      // the command runs as it would without it, and the status says why. Settings are read for each command, so a
-      // change applies to the next one.
-      const confine = Effect.fnUntraced(function* (
-        request: NonNullable<CreateInput["sandbox"]>,
+      // the command runs as it would without it, and the status says why; so does one approved to run outside it.
+      // Settings are read for each command, so a change applies to the next one.
+      const confine = Effect.fnUntraced(function* <E, R>(
+        request: NonNullable<CreateInput<E, R>["sandbox"]>,
         target: Environment.Interface,
       ) {
         const unavailable = target.local ? yield* sandboxUnavailable : ShellSandbox.reasons.remote
         if (unavailable !== undefined) return { status: { active: false, reason: unavailable } }
+        if (request.unsandboxed) {
+          yield* request.unsandboxed.approve
+          return { status: { active: false, escalated: true, reason: request.unsandboxed.reason } }
+        }
         // Read per field so a later config that sets other experimental options doesn't hide this one.
         const settings = (yield* config.entries()).findLast(
           (entry): entry is Document => entry.type === "document" && entry.info.experimental?.sandbox !== undefined,
@@ -1007,7 +1016,7 @@ const layer = () =>
       })
 
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(
-        input: CreateInput,
+        input: CreateInput<E, R>,
         before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
       ) {
         const sessionID = input.metadata?.sessionID

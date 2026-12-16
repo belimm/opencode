@@ -59,6 +59,7 @@ import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellResult } from "@opencode/core/shell/result"
+import { ShellSandbox } from "@opencode/core/shell/sandbox"
 import { ID } from "@opencode/schema/shell"
 import { ShellPersistent } from "@opencode/schema/shell-persistent"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
@@ -265,6 +266,14 @@ const fakeDaemonLayer = AppNodeBuilder.build(nodes, [
   ),
 ])
 const fakeDaemonIt = testEffect(fakeDaemonLayer.pipe(Layer.provide(noFlagOverrides)))
+// The sandbox without sandbox-exec: the fake daemon records what it is asked to start and starts nothing, and the
+// probe is replaced by one that says the sandbox works.
+const sandboxIt = testEffect(
+  fakeDaemonLayer.pipe(
+    Layer.provide(Layer.succeed(Flag.Overrides, "shell_sandbox")),
+    Layer.provide(Layer.succeed(ShellSandbox.Probe, () => Effect.succeed(undefined))),
+  ),
+)
 const permissionIt = testEffect(
   AppNodeBuilder.build(LayerNode.group([nodes, PermissionSaved.node]), [
     SessionExecution.node.replace(executionNode),
@@ -276,7 +285,10 @@ const permissionIt = testEffect(
   ]).pipe(Layer.provide(noFlagOverrides)),
 )
 
-const call = (input: typeof ShellTool.Input.Type & { persistent?: boolean }, id = "call-shell") => ({
+const call = (
+  input: typeof ShellTool.Input.Type & { persistent?: boolean; unsandboxed?: boolean; reason?: string },
+  id = "call-shell",
+) => ({
   sessionID,
   ...toolIdentity,
   call: { type: "tool-call" as const, id, name: "shell", input },
@@ -4365,6 +4377,154 @@ describe("ShellTool persistent shells", () => {
               Effect.map(([agentJob, automationJob]) => agentJob === undefined && automationJob === undefined),
             ),
           )
+        }),
+      )
+    }),
+  )
+})
+
+describe("ShellTool in the sandbox", () => {
+  const created = () => fake?.requests.find((request) => request.op === "create_pipe")
+
+  // The inputs and the description follow the platform, as the sandbox does.
+  const darwin = process.platform === "darwin" ? sandboxIt.live : sandboxIt.live.skip
+  darwin("offers a run outside the sandbox, and says what the sandbox allows", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const definition = (yield* toolDefinitions(registry)).find((tool) => tool.name === "shell")
+          expect(definition?.description).toContain("Commands run in a macOS sandbox")
+          expect(definition?.inputSchema).toHaveProperty("properties.unsandboxed.type", "boolean")
+          expect(definition?.inputSchema).toHaveProperty("properties.reason.type", "string")
+          expect(definition?.inputSchema?.required).not.toContain("unsandboxed")
+        }),
+      )
+    }),
+  )
+
+  fakeDaemonIt.live("offers nothing about the sandbox while the flag is off, and confines nothing", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const jobs = yield* Job.Service
+          const definition = (yield* toolDefinitions(registry)).find((tool) => tool.name === "shell")
+          expect(definition?.description).not.toContain("sandbox")
+          expect(definition?.inputSchema).not.toHaveProperty("properties.unsandboxed")
+          expect(definition?.inputSchema).not.toHaveProperty("properties.reason")
+          const settled = yield* executeTool(registry, call({ command: "work", background: true }, "call-flag-off"))
+          expect(created()?.program).not.toBe("/usr/bin/sandbox-exec")
+          expect(settled.metadata).not.toHaveProperty("sandbox")
+          yield* jobs.cancel(String(settled.metadata?.shellID))
+        }),
+      )
+    }),
+  )
+
+  sandboxIt.live("runs a command under sandbox-exec and says so on its call", () =>
+    withTempDir((tmp) => {
+      reset()
+      process.env.OPENCODE_TEST_SANDBOX_TOKEN = "inherited"
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const jobs = yield* Job.Service
+          const settled = yield* executeTool(registry, call({ command: "work", background: true }, "call-confined"))
+          expect(created()?.program).toBe("/usr/bin/sandbox-exec")
+          expect(created()?.env).not.toHaveProperty("OPENCODE_TEST_SANDBOX_TOKEN")
+          // What the tool itself sets is not an inherited credential.
+          expect(created()?.env).toMatchObject({ OPENCODE: "1", OPENCODE_SESSION_ID: sessionID })
+          expect(settled.metadata).toMatchObject({ status: "running", sandbox: { active: true, network: "on" } })
+          expect(settled.output).not.toHaveProperty("sandbox")
+          expect(assertions.map((input) => input.action)).toEqual(["shell"])
+          yield* jobs.cancel(String(settled.metadata?.shellID))
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => delete process.env.OPENCODE_TEST_SANDBOX_TOKEN)))
+    }),
+  )
+
+  sandboxIt.live("asks before it runs a command outside the sandbox, and never offers to remember the answer", () =>
+    withTempDir((tmp) => {
+      reset()
+      process.env.OPENCODE_TEST_SANDBOX_TOKEN = "inherited"
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const jobs = yield* Job.Service
+          const settled = yield* executeTool(
+            registry,
+            call(
+              { command: "work", background: true, unsandboxed: true, reason: "needs the keychain" },
+              "call-outside",
+            ),
+          )
+          // Asked first, before the hooks and the command's own permission.
+          expect(assertions.map((input) => input.action)).toEqual(["shell_unsandboxed", "shell"])
+          expect(assertions[0]).toMatchObject({
+            sessionID,
+            resources: ["work"],
+            metadata: { required: true, command: "work", reason: "needs the keychain" },
+            source: { type: "tool", messageID: toolIdentity.messageID, id: "call-outside" },
+          })
+          expect(assertions[0]?.save).toBeUndefined()
+          // Approved: the plain shell, with the environment it would have had without the sandbox.
+          expect(created()?.program).not.toBe("/usr/bin/sandbox-exec")
+          expect(created()?.env).toMatchObject({ OPENCODE_TEST_SANDBOX_TOKEN: "inherited" })
+          expect(settled.metadata).toMatchObject({
+            sandbox: { active: false, escalated: true, reason: "needs the keychain" },
+          })
+          yield* jobs.cancel(String(settled.metadata?.shellID))
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => delete process.env.OPENCODE_TEST_SANDBOX_TOKEN)))
+    }),
+  )
+
+  sandboxIt.live("starts nothing when the run outside the sandbox is refused", () =>
+    withTempDir((tmp) => {
+      reset()
+      denyAction = "shell_unsandboxed"
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(
+            registry,
+            call({ command: "work", unsandboxed: true, reason: "needs the keychain" }, "call-refused"),
+          )
+          expect(settled.status).toBe("error")
+          expect(assertions.map((input) => input.action)).toEqual(["shell_unsandboxed"])
+          expect(fake?.ops).not.toContain("create_pipe")
+        }),
+      )
+    }),
+  )
+
+  sandboxIt.live("tells the model how to ask when the sandbox may have blocked a command", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const updates: Metadata[] = []
+          const started = yield* Deferred.make<void>()
+          const fiber = yield* executeTool(registry, {
+            ...call({ command: "touch /etc/blocked" }, "call-blocked"),
+            progress: (update) =>
+              Effect.sync(() => updates.push(update)).pipe(
+                Effect.andThen(Deferred.succeed(started, undefined)),
+                Effect.asVoid,
+              ),
+          }).pipe(Effect.forkChild({ startImmediately: true }))
+          yield* Deferred.await(started)
+          // The row can say the command is confined while it runs.
+          expect(updates[0]).toMatchObject({ sandbox: { active: true, network: "on" } })
+          const process = fake?.processes[0]
+          if (!process) throw new Error("no daemon process for the command")
+          fake?.output(process.id, "touch: /etc/blocked: Operation not permitted\n")
+          fake?.exit(process.id, 1)
+          const settled = yield* Fiber.join(fiber)
+          expect(settled.content).toEqual([
+            { type: "text", text: "touch: /etc/blocked: Operation not permitted\n" },
+            { type: "text", text: "Exit code: 1" },
+            { type: "text", text: ShellSandbox.blockedNotice },
+          ])
+          expect(settled.metadata).toMatchObject({ exit: 1, sandbox: { active: true, network: "on" } })
         }),
       )
     }),

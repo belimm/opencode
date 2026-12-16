@@ -113,6 +113,23 @@ describe("ShellSandbox.scrub", () => {
   })
 })
 
+describe("ShellSandbox.blocked", () => {
+  const refused = "touch: /etc/x: Operation not permitted\n"
+
+  test("holds for a confined command that failed and printed a refusal", () => {
+    expect(ShellSandbox.blocked({ output: refused, exit: 1, sandbox: { active: true, network: "on" } })).toBe(true)
+    // A signal ended it, so there is no exit code.
+    expect(ShellSandbox.blocked({ output: refused, sandbox: { active: true, network: "on" } })).toBe(true)
+  })
+
+  test("does not hold when the command succeeded, printed no refusal, or was not confined", () => {
+    expect(ShellSandbox.blocked({ output: refused, exit: 0, sandbox: { active: true, network: "on" } })).toBe(false)
+    expect(ShellSandbox.blocked({ output: "no such file", exit: 1, sandbox: { active: true } })).toBe(false)
+    expect(ShellSandbox.blocked({ output: refused, exit: 1, sandbox: { active: false, escalated: true } })).toBe(false)
+    expect(ShellSandbox.blocked({ output: refused, exit: 1 })).toBe(false)
+  })
+})
+
 describe("ShellSandbox.expand", () => {
   test("reads a leading ~ as the home folder and a relative path as inside the project", () => {
     expect(ShellSandbox.expand("~", "/Users/me", "/work/project")).toBe("/Users/me")

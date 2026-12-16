@@ -71,6 +71,11 @@ export function notice(output: Pick<Output, "exit" | "signal" | "timeout" | "kil
     return `Exit code: ${exitCode(output)}`
 }
 
+/** What a model is told, after the exit notice, when the sandbox may be why a command failed. */
+export function sandboxNotice(output: Pick<Output, "output" | "exit" | "sandbox">) {
+  if (ShellSandbox.blocked(output)) return ShellSandbox.blockedNotice
+}
+
 // A signal reads as the shell's 128 + signal number convention, followed by its name.
 function exitCode(output: Pick<Output, "exit" | "signal">) {
   if (output.exit !== undefined) return output.exit
