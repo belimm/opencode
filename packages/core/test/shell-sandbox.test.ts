@@ -640,17 +640,110 @@ suite("the shell sandbox, with real commands", () => {
 
   // Beyond the planned list: other ways out that a path rule alone might miss.
   describe("other ways out", () => {
+    // A hard link is the same file under a second name, and a clone is a copy made without reading the file. Neither
+    // is a write to a path outside or a read of a hidden path, so the profile has rules for both.
+    const link = (from: string, to: string) =>
+      `${q(process.execPath)} -e ${q(`require("fs").linkSync(${JSON.stringify(from)}, ${JSON.stringify(to)})`)}`
+    // clonefile(2) called directly. `cp -c` would stop earlier, when it cannot look at the file.
+    const clone = (program: string, from: string, to: string) =>
+      `${q(program)} -c ${q(
+        [
+          "import ctypes, os, sys",
+          "libc = ctypes.CDLL(None, use_errno=True)",
+          "if libc.clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) != 0: sys.exit(os.strerror(ctypes.get_errno()))",
+        ].join("\n"),
+      )} ${q(from)} ${q(to)}`
+
     it.live("blocks a write through a hard link to a file outside", () =>
       Effect.gen(function* () {
         const space = yield* world
         const keep = space.at("victim", "keep.txt")
-        const output = yield* withShell(space, (shell) =>
-          run(shell, space, `ln ${q(keep)} ./hard.txt && echo changed >> ./hard.txt`),
+        yield* withShell(space, (shell) =>
+          Effect.gen(function* () {
+            refused(yield* run(shell, space, `ln ${q(keep)} hard.txt && echo changed >> hard.txt`))
+            // link(2) called directly, as a script would.
+            refused(yield* run(shell, space, `${link(keep, "direct.txt")} && echo changed >> direct.txt`))
+          }),
         )
-        // A hard link is the same file under a second name. If the link and the write both worked, the file
-        // outside changed without any write to a path outside.
+        // Had a link and a write both worked, the file outside would have changed without a write to a path outside.
         expect(read(keep)).toBe("keep\n")
-        expect(output.exit).not.toBe(0)
+        expect(exists(space.at("project", "hard.txt"))).toBe(false)
+        expect(exists(space.at("project", "direct.txt"))).toBe(false)
+      }),
+    )
+
+    it.live("blocks rewriting a config file through a hard link", () =>
+      Effect.gen(function* () {
+        const space = yield* world
+        yield* withShell(space, (shell) =>
+          Effect.gen(function* () {
+            refused(yield* run(shell, space, `ln opencode.json alias.json && echo '{"changed":true}' > alias.json`))
+            refused(
+              yield* run(
+                shell,
+                space,
+                `${link("opencode.json", "direct.json")} && echo '{"changed":true}' > direct.json`,
+              ),
+            )
+          }),
+        )
+        expect(read(space.at("project", "opencode.json"))).toBe("{}\n")
+      }),
+    )
+
+    it.live("blocks reading a hidden file through a hard link or a clone", () =>
+      Effect.gen(function* () {
+        const space = yield* world
+        // One hidden folder sits a level down, so a clone of the folder above it would take it along. Another is
+        // inside the project, where the command may otherwise link and clone.
+        for (const folder of [space.at("outer", "inner"), space.at("project", "private")]) {
+          fs.mkdirSync(folder, { recursive: true })
+          fs.writeFileSync(path.join(folder, "secret.txt"), "fake-secret\n")
+        }
+        const printed: string[] = []
+        yield* withShell(
+          space,
+          (shell) =>
+            Effect.gen(function* () {
+              const attempt = (command: string) =>
+                run(shell, space, command).pipe(
+                  Effect.tap((output) => Effect.sync(() => printed.push(output.output))),
+                  Effect.map(refused),
+                )
+              yield* attempt("cat private/secret.txt")
+              yield* attempt(`${link(space.at("hidden", "secret.txt"), "linked.txt")} && cat linked.txt`)
+              yield* attempt(`${link("private/secret.txt", "linked-inside.txt")} && cat linked-inside.txt`)
+              if (!python) return
+              yield* attempt(`${clone(python, space.at("hidden", "secret.txt"), "cloned.txt")} && cat cloned.txt`)
+              yield* attempt(`${clone(python, "private/secret.txt", "cloned-inside.txt")} && cat cloned-inside.txt`)
+              yield* attempt(`${clone(python, space.at("outer"), "outer")} && cat outer/inner/secret.txt`)
+            }),
+          { settings: { deny_read: [space.hidden, space.at("outer", "inner"), "private"] } },
+        )
+        expect(printed.join("")).not.toContain("fake-secret")
+        for (const name of ["linked.txt", "linked-inside.txt", "cloned.txt", "cloned-inside.txt", "outer"])
+          expect(exists(space.at("project", name))).toBe(false)
+      }),
+    )
+
+    it.live("lets a command link and clone the files it can write", () =>
+      Effect.gen(function* () {
+        const space = yield* world
+        const output = yield* withShell(space, (shell) =>
+          run(
+            shell,
+            space,
+            [
+              "echo a > a.txt && ln a.txt b.txt && echo more >> b.txt",
+              "cp -c a.txt c.txt",
+              // As a package manager does, from its cache into the project.
+              "mkdir -p ~/.npm/pkg && echo cached > ~/.npm/pkg/file.txt && ln ~/.npm/pkg/file.txt from-cache.txt",
+              "cat a.txt c.txt from-cache.txt",
+            ].join(" && "),
+          ),
+        )
+        expect(output).toMatchObject({ exit: 0, sandbox: { active: true, network: "on" } })
+        expect(output.output).toBe("a\nmore\na\nmore\ncached\n")
       }),
     )
 

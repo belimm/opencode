@@ -143,16 +143,19 @@ export function wrap(policy: Policy, shell: string, args: readonly string[]) {
         "(version 1)",
         "(allow default)",
         // The last rule that matches decides, so each deny below overrides the allow above it.
-        "(deny file-write*)",
-        "(allow file-write*",
+        // No write rule covers making a hard link or a clone, and both are matched on the file they are made from.
+        // A link is a second path to the same file, and a clone of a folder copies everything in it, so either would
+        // carry a file past the rules below. They are allowed only from where the command can write.
+        "(deny file-write* file-link file-clone)",
+        "(allow file-write* file-link file-clone",
         ...writable.map((param) => `  (subpath (param "${param.name}"))`),
         '  (literal "/dev/null")',
         '  (literal "/dev/zero")',
         '  (literal "/dev/dtracehelper")',
         '  (regex #"^/dev/tty")',
         '  (regex #"^/dev/fd/"))',
-        ...deny("file-write*", "literal", guarded),
-        ...deny("file-read* file-write*", "subpath", unreadable),
+        ...deny("file-write* file-link", "literal", guarded),
+        ...deny("file-read* file-write* file-link file-clone", "subpath", unreadable),
         ...(policy.network === "off"
           ? ["(deny network*)", '(allow network* (local ip "localhost:*") (remote ip "localhost:*"))']
           : []),
