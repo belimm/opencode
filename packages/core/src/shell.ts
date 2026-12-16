@@ -21,6 +21,7 @@ import {
 } from "effect"
 import { ChildProcess } from "effect/process"
 import { produce } from "immer"
+import type { Document } from "@opencode/schema/config"
 import { Shell } from "@opencode/schema/shell"
 import { AppProcess } from "@opencode/util/process"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
@@ -86,7 +87,8 @@ type CreateInput = Shell.CreateInput & {
   retain?: boolean
   // Where the working directory lives, and so where the command runs. The Location's own environment when unset.
   environment?: Environment.Interface
-  // Confines a local command's writes to the project and these temp roots (macOS only). Unset runs it unconfined.
+  // Runs a local command in the macOS sandbox, where it can write to the project, these temp roots and what the
+  // settings add. Unset runs it unconfined.
   sandbox?: { readonly tempRoots: readonly string[] }
 }
 
@@ -962,6 +964,31 @@ const layer = () =>
         return { info, capture }
       })
 
+      // What a confined command may touch. Read for each command, so a changed setting applies to the next one.
+      const sandboxPolicy = Effect.fnUntraced(function* (tempRoots: readonly string[]) {
+        // Read per field so a later config that sets other experimental options doesn't hide this one.
+        const settings = (yield* config.entries()).findLast(
+          (entry): entry is Document => entry.type === "document" && entry.info.experimental?.sandbox !== undefined,
+        )?.info.experimental?.sandbox
+        const home = yield* fs.resolve(global.home)
+        const project = yield* fs.resolve(location.project.directory)
+        const real = (paths: readonly string[]) => Effect.forEach(paths, (item) => fs.resolve(item))
+        return {
+          writable: yield* real([
+            project,
+            ...tempRoots,
+            ...ShellSandbox.caches.map((folder) => path.join(home, folder)),
+            ...(settings?.write ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
+          ]),
+          guarded: ShellSandbox.configPaths(yield* fs.resolve(location.directory)),
+          unreadable: yield* real([
+            ...ShellSandbox.secrets.map((folder) => path.join(home, folder)),
+            ...(settings?.deny_read ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
+          ]),
+          network: settings?.network ?? "on",
+        } satisfies ShellSandbox.Policy
+      })
+
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(
         input: CreateInput,
         before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
@@ -989,14 +1016,7 @@ const layer = () =>
         // Wrapped after the hooks and `before`, which settle the shell and the command and may ask for permission.
         const sandbox =
           input.sandbox && target.local && process.platform === "darwin"
-            ? ShellSandbox.wrap(
-                {
-                  project: yield* fs.resolve(location.project.directory),
-                  tempRoots: yield* Effect.forEach(input.sandbox.tempRoots, (root) => fs.resolve(root)),
-                },
-                invocation.shell,
-                args,
-              )
+            ? ShellSandbox.wrap(yield* sandboxPolicy(input.sandbox.tempRoots), invocation.shell, args)
             : undefined
         const storagePath = target.local
           ? path.join(outputDir, `${id}.out`)

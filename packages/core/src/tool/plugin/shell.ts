@@ -669,7 +669,7 @@ export const Plugin = {
                   callID: context.id,
                 },
                 // Only the shell tool opts in: every other caller of `Shell.create` runs its command unconfined.
-                sandbox: { tempRoots: [os.tmpdir(), "/tmp"] },
+                ...(state.shell_sandbox.enabled ? { sandbox: { tempRoots: [os.tmpdir(), "/tmp"] } } : {}),
               },
               (invocation) =>
                 Effect.gen(function* () {
