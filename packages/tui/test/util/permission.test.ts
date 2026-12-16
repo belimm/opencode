@@ -33,3 +33,22 @@ test("preserves permission roots and self-contained metadata", () => {
     }),
   ).toMatchObject({ title: 'Publish "Report" to console:opencode.ai:org_1 (private)', lines: [] })
 })
+
+test("shows the command and the reason for a run outside the sandbox", () => {
+  expect(
+    permissionPresentation({
+      action: "shell_unsandboxed",
+      resources: ["brew install jq"],
+      metadata: { required: true, command: "brew install jq", reason: "Homebrew writes outside the project" },
+      // The call's own input is not what is being approved: a Code Mode script has no command of its own.
+      input: { code: "await tools.shell({ command: 'brew install jq', unsandboxed: true })" },
+    }),
+  ).toEqual({
+    icon: "#",
+    title: "Run outside the sandbox",
+    lines: ["$ brew install jq", "Reason: Homebrew writes outside the project"],
+  })
+  expect(permissionPresentation({ action: "shell_unsandboxed", resources: ["make install"] }).lines).toEqual([
+    "$ make install",
+  ])
+})

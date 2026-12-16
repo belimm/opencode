@@ -72,6 +72,16 @@ export function permissionPresentation(
     }
   }
 
+  if (action === "shell_unsandboxed") {
+    const command = text(metadata.command) || resources[0] || ""
+    const reason = text(metadata.reason)
+    return {
+      icon: "#",
+      title: "Run outside the sandbox",
+      lines: [...(command ? [`$ ${command}`] : []), ...(reason ? [`Reason: ${reason}`] : [])],
+    }
+  }
+
   if (action === "subagent") {
     const agent = text(input.agent) || "general"
     const description = text(input.description)
