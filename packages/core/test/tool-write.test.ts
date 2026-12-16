@@ -111,6 +111,7 @@ const call = (input: typeof WriteTool.Input.Type, id = "call-write") => ({
 })
 
 const it = testEffect(Layer.succeed(Flag.Overrides, undefined))
+const sandboxIt = testEffect(Layer.succeed(Flag.Overrides, "shell_sandbox"))
 
 describe("WriteTool", () => {
   it.live("registers and creates a relative file through FileMutation once", () =>
@@ -311,6 +312,7 @@ describe("WriteTool", () => {
               expect(fixture.assertions[0]).toMatchObject({
                 resources: [path.join(outside.path, "*").replaceAll("\\", "/")],
               })
+              expect(fixture.assertions[0]?.metadata).toBeUndefined()
               expect(fixture.assertions[1]).toMatchObject({
                 resources: [absoluteTarget.replaceAll("\\", "/")],
                 save: ["*"],
@@ -323,6 +325,33 @@ describe("WriteTool", () => {
               expect(fixture.writes).toEqual([absoluteTarget])
             }),
           ),
+        )
+      },
+      ([active, outside]) =>
+        Effect.promise(() =>
+          Promise.all([active[Symbol.asyncDispose](), outside[Symbol.asyncDispose]()]).then(() => undefined),
+        ),
+    ),
+  )
+
+  // The shell sandbox is macOS only, so only there is the request marked.
+  const darwin = process.platform === "darwin" ? sandboxIt.live : sandboxIt.live.skip
+  darwin("asks for a write outside the project as a required approval while the shell sandbox is on", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
+      ([active, outside]) => {
+        const fixture = makeWriteFixture()
+        return withTool(active.path, fixture, (registry) =>
+          Effect.gen(function* () {
+            yield* executeTool(registry, call({ path: path.join(outside.path, "external.txt"), content: "external" }))
+            yield* executeTool(registry, call({ path: "inside.txt", content: "inside" }, "call-inside"))
+            // Only the approval to leave the project is marked; the write's own approval is as it was.
+            expect(fixture.assertions.map((input) => [input.action, input.metadata?.required])).toEqual([
+              ["external_directory", true],
+              ["edit", undefined],
+              ["edit", undefined],
+            ])
+          }),
         )
       },
       ([active, outside]) =>

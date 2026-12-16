@@ -103,10 +103,12 @@ export const Plugin = {
               const resolveTarget = Effect.fnUntraced(function* (value: string) {
                 const target = yield* access.resolve({ path: value, kind: "file" })
                 if (!target.externalDirectory) return target
-                yield* access.authorizeExternal([target], context, {
-                  filepath: target.absolute,
-                  parentDir: target.externalDirectory.directory,
-                })
+                yield* access.authorizeExternal(
+                  [target],
+                  context,
+                  { filepath: target.absolute, parentDir: target.externalDirectory.directory },
+                  { write: true },
+                )
                 return target
               })
               for (const hunk of hunks) {

@@ -183,6 +183,63 @@ describe("FileAccess.authorizeRead", () => {
   })
 })
 
+describe("FileAccess.authorizeExternal for a write", () => {
+  // What each call asked, as the metadata of its requests.
+  const asked = (requests: Permission.AssertInput[], call: Effect.Effect<void, unknown, FileAccess.Service>) =>
+    Effect.gen(function* () {
+      requests.length = 0
+      yield* call
+      expect(requests.length).toBeGreaterThan(0)
+      return requests.map((request) => request.metadata)
+    })
+  const outside = Effect.gen(function* () {
+    const external = yield* tmpdirScoped()
+    const access = yield* FileAccess.Service
+    const target = yield* access.resolve({ path: path.join(external.path, "notes.txt"), kind: "file" })
+    return { access, target, metadata: { filepath: target.absolute } }
+  })
+
+  // The shell sandbox is macOS only, so only there is the request marked.
+  const darwin = process.platform === "darwin" ? it.live : it.live.skip
+  darwin("is marked required while the shell sandbox is on, and a read is left as it was", () => {
+    const requests: Permission.AssertInput[] = []
+    return Effect.gen(function* () {
+      const { access, target, metadata } = yield* outside
+      for (const item of yield* asked(
+        requests,
+        access.authorizeExternal([target], invocation, metadata, { write: true }),
+      ))
+        expect(item).toEqual({ ...metadata, required: true })
+      for (const item of yield* asked(
+        requests,
+        access.authorizeExternal([target], invocation, undefined, { write: true }),
+      ))
+        expect(item).toEqual({ required: true })
+      for (const item of yield* asked(requests, access.authorizeExternal([target], invocation, metadata)))
+        expect(item).toEqual(metadata)
+      for (const item of yield* asked(requests, access.authorizeExternal([target], invocation)))
+        expect(item).toBeUndefined()
+    }).pipe(provide(requests), Effect.provideService(Flag.Overrides, "shell_sandbox"))
+  })
+
+  it.live("is asked as any other while the shell sandbox is off", () => {
+    const requests: Permission.AssertInput[] = []
+    return Effect.gen(function* () {
+      const { access, target, metadata } = yield* outside
+      for (const item of yield* asked(
+        requests,
+        access.authorizeExternal([target], invocation, metadata, { write: true }),
+      ))
+        expect(item).toEqual(metadata)
+      for (const item of yield* asked(
+        requests,
+        access.authorizeExternal([target], invocation, undefined, { write: true }),
+      ))
+        expect(item).toBeUndefined()
+    }).pipe(provide(requests), Effect.provideService(Flag.Overrides, undefined))
+  })
+})
+
 describe("FileAccess.resolve", () => {
   it.live("skips remote stat RPCs when resolving inside a paired machine's working directory", () =>
     Effect.gen(function* () {

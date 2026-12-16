@@ -147,6 +147,7 @@ const exists = (target: string) =>
     ),
   )
 const it = testEffect(Layer.succeed(Flag.Overrides, undefined))
+const sandboxIt = testEffect(Layer.succeed(Flag.Overrides, "shell_sandbox"))
 const withTempTool = <A, E, R>(body: (directory: string, registry: Tool.Interface) => Effect.Effect<A, E, R>) =>
   withTempDir((tmp) => {
     reset()
@@ -921,9 +922,45 @@ describe("PatchTool", () => {
                     parentDir: directory,
                   },
                 })
+                expect(assertions[0]?.metadata).not.toHaveProperty("required")
                 expect(assertions[1]?.resources).toEqual([target.replaceAll("\\", "/")])
                 expect(readsBeforeEditApproval).toBe(1)
                 expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("after\n")
+              }),
+            ),
+          ),
+        )
+      },
+      ([active, outside]) =>
+        Effect.promise(() =>
+          Promise.all([active[Symbol.asyncDispose](), outside[Symbol.asyncDispose]()]).then(() => undefined),
+        ),
+    ),
+  )
+
+  // The shell sandbox is macOS only, so only there is the request marked.
+  const darwin = process.platform === "darwin" ? sandboxIt.live : sandboxIt.live.skip
+  darwin("asks for a patch outside the project as a required approval while the shell sandbox is on", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
+      ([active, outside]) => {
+        reset()
+        const target = path.join(outside.path, "external.txt")
+        return Effect.promise(() => fs.writeFile(target, "before\n")).pipe(
+          Effect.andThen(
+            withTool(active.path, (registry) =>
+              Effect.gen(function* () {
+                expect(
+                  yield* executeTool(
+                    registry,
+                    call(`*** Begin Patch\n*** Update File: ${target}\n@@\n-before\n+after\n*** End Patch`),
+                  ),
+                ).toMatchObject({ status: "completed" })
+                expect(assertions.map((input) => [input.action, input.metadata?.required])).toEqual([
+                  ["external_directory", true],
+                  ["edit", undefined],
+                ])
+                expect(assertions[0]?.metadata).toMatchObject({ filepath: target, parentDir: outside.path })
               }),
             ),
           ),

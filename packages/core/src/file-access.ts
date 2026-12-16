@@ -100,11 +100,15 @@ export interface Interface {
   readonly locate: (path: string, base?: Environment.Place) => Effect.Effect<Environment.Place, Environment.Failed>
   /** Resolve a lexical path and its permission resources, without requesting approval. */
   readonly resolve: (input: ResolveInput) => Effect.Effect<Target, Environment.Failed>
-  /** Approve external directories in one batch, preserving first-seen resource order. */
+  /**
+   * Approve external directories in one batch, preserving first-seen resource order. A `write` is marked required
+   * while the shell sandbox is on, so auto mode leaves it for the user to answer.
+   */
   readonly authorizeExternal: (
     targets: readonly Target[],
     context: Invocation,
     metadata?: Permission.AssertInput["metadata"],
+    options?: { readonly write?: boolean },
   ) => Effect.Effect<void, Environment.Failed | Permission.Error | SessionErrors.NotFoundError>
   /** Resolve a read target and obtain external-directory approval before read approval. */
   readonly authorizeRead: (
@@ -380,12 +384,21 @@ const layer = Layer.effect(
       targets: readonly Target[],
       context: Invocation,
       metadata?: Permission.AssertInput["metadata"],
+      options?: { readonly write?: boolean },
     ) {
       const request = externalDirectoryRequest(targets)
       if (!request) return
+      // The shell sandbox keeps a command from writing outside the project, and a file tool is the other way to do
+      // it. Where the sandbox applies, the request for such a write is the user's to answer, in auto mode too.
+      const required =
+        options?.write === true &&
+        process.platform === "darwin" &&
+        targets.some((target) => target.externalDirectory !== undefined && target.environment.local) &&
+        (yield* flags.enabled("shell_sandbox"))
+      const details = required ? { ...metadata, required: true } : metadata
       const toInput = (item: NonNullable<ReturnType<typeof externalDirectoryRequest>>) => ({
         ...item,
-        ...(metadata === undefined ? {} : { metadata }),
+        ...(details === undefined ? {} : { metadata: details }),
         ...Permission.invocation(context),
       })
       const coldInput = toInput(request)
