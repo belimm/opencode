@@ -1503,6 +1503,7 @@ declare module "opencode:plugin" {
       no_project?: boolean
       sidebar_multi_select?: boolean
       env_secrets?: boolean
+      shell_sandbox?: boolean
       video_generate?: boolean | {
         model?: ConfigModelShort | {
           providerID: string
@@ -1522,6 +1523,12 @@ declare module "opencode:plugin" {
       subagent_depth?: number
       location_idle_timeout?: string | false
       machine_relays?: string[] | false
+      sandbox?: {
+        network?: "on" | "off"
+        write?: string[]
+        deny_read?: string[]
+        env_allow?: string[]
+      }
       policies?: Array<{
         action: "provider.use" | "tool.use" | "experimental.tool.auto" | "experimental.permission.save" | "experimental.server.pair" | "integration.connect" | "integration.use" | "mcp.use" | "skill.use" | "plugin.use" | "websearch.use"
         resource: string

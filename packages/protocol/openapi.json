@@ -21963,6 +21963,9 @@
               "env_secrets": {
                 "type": "boolean"
               },
+              "shell_sandbox": {
+                "type": "boolean"
+              },
               "video_generate": {
                 "anyOf": [
                   {
@@ -22078,6 +22081,34 @@
                     "enum": [false]
                   }
                 ]
+              },
+              "sandbox": {
+                "type": "object",
+                "properties": {
+                  "network": {
+                    "type": "string",
+                    "enum": ["on", "off"]
+                  },
+                  "write": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "deny_read": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "env_allow": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
               },
               "policies": {
                 "type": "array",

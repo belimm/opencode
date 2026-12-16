@@ -60,6 +60,8 @@ export const registry = {
     "In the desktop and web app sidebar, select several sessions or tabs with shift-click and cmd/ctrl-click and act on them together: archive, delete, pin, mute, mark read, regenerate titles and close tabs.",
   env_secrets:
     "Store write-only environment secrets, inject them into shell commands and scrub them from tool output. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=env_secrets or experimental.env_secrets: true.",
+  shell_sandbox:
+    "On macOS, run the commands the agent's shell tool starts inside sandbox-exec: they can write only to the project, temp folders and package caches, cannot read the listed credential folders, and do not receive credential-named environment variables. Running one command outside it always asks for approval.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 

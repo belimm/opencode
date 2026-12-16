@@ -41,6 +41,19 @@ describe("Config.Entry", () => {
     expect(Schema.encodeSync(Config.Info)(Schema.decodeUnknownSync(Config.Info)(input))).toEqual(input)
   })
 
+  test("round-trips the shell sandbox settings and rejects an unknown network mode", () => {
+    const input = {
+      experimental: {
+        shell_sandbox: true,
+        sandbox: { network: "off", write: ["~/.gradle"], deny_read: ["~/.kube"], env_allow: ["GITHUB_TOKEN"] },
+      },
+    } as const
+    expect(Schema.encodeSync(Config.Info)(Schema.decodeUnknownSync(Config.Info)(input))).toEqual(input)
+    expect(() =>
+      Schema.decodeUnknownSync(Config.Info)({ experimental: { sandbox: { network: "localhost" } } }),
+    ).toThrow()
+  })
+
   test("normalizes legacy prefixed integration.use statements into mcp.use, skill.use and plugin.use", () => {
     const decode = Schema.decodeUnknownSync(Schema.Array(ConfigPolicy.Info))
     expect(

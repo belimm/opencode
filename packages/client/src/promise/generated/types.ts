@@ -3195,6 +3195,7 @@ export type ConfigEntry =
           no_project?: boolean
           sidebar_multi_select?: boolean
           env_secrets?: boolean
+          shell_sandbox?: boolean
           video_generate?:
             | boolean
             | { model?: ConfigModelShort | { providerID: string; model: string; variant?: string }; duration?: number }
@@ -3205,6 +3206,12 @@ export type ConfigEntry =
           subagent_depth?: number
           location_idle_timeout?: string | false
           machine_relays?: Array<string> | false
+          sandbox?: {
+            network?: "on" | "off"
+            write?: Array<string>
+            deny_read?: Array<string>
+            env_allow?: Array<string>
+          }
           policies?: Array<{
             action:
               | "provider.use"
