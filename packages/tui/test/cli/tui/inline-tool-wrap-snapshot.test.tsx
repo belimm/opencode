@@ -228,6 +228,28 @@ describe("TUI inline tool wrapping", () => {
     expect(await renderFrame(() => row(true), { width: 76, height: 2 })).toBe("   › fetch")
   })
 
+  test("keeps a call's sandbox marker beside a summary too long for the row", async () => {
+    const call = (command: string) => ({
+      tool: "shell",
+      status: "completed" as const,
+      input: { command },
+      sandbox: "Sandboxed",
+    })
+    const row = (command: string) => (
+      <box paddingLeft={3} width="100%">
+        <ExecuteCallSummaryRow call={call(command)} />
+      </box>
+    )
+
+    expect(await renderFrame(() => row("ls"), { width: 40, height: 2 })).toBe(
+      "   › shell [command=ls]        Sandboxed",
+    )
+    // The summary gives way, never the marker.
+    expect(await renderFrame(() => row("find . -name '*.ts' -newer package.json"), { width: 40, height: 2 })).toBe(
+      "   › shell [comm...ckage.json] Sandboxed",
+    )
+  })
+
   test("summarizes generic tool arguments on one line", () => {
     expect(
       genericToolSummary("demo_search_catalog", {

@@ -58,6 +58,7 @@ import {
   fitExecuteCallSummary,
   finiteNumber,
   primitiveInputSummary,
+  sandboxLabel,
   toolDisplayContent,
   toolDisplayMetadata,
   type ExecuteCall,
@@ -3441,6 +3442,7 @@ function Shell(props: ToolProps) {
       workdir={stringValue(props.input.workdir)}
       status={props.part.state.status}
       background={props.part.state.status === "completed" && props.metadata.status === "running"}
+      sandbox={sandboxLabel(props.metadata.sandbox)}
       output={stopped()?.output ?? (stringValue(props.metadata.shellID) ? undefined : props.output)}
       error={stopped()?.notice}
     />
@@ -3464,6 +3466,7 @@ function ShellDisplay(props: {
   workdir?: string
   status: SessionMessageAssistantTool["state"]["status"]
   background?: boolean
+  sandbox?: string
   output?: string
   error?: string
 }) {
@@ -3612,6 +3615,7 @@ function ShellDisplay(props: {
         <Show when={props.background}>
           <StatusBadge raised>Background</StatusBadge>
         </Show>
+        <Show when={props.sandbox}>{(label) => <StatusBadge raised>{label()}</StatusBadge>}</Show>
       </box>
     </BlockTool>
   )
@@ -3839,6 +3843,14 @@ export function ExecuteCallSummaryRow(props: { call: ExecuteCall; expanded?: boo
       <text flexGrow={1} wrapMode="none" truncate fg={props.color}>
         {summary()}
       </text>
+      <Show when={props.call.sandbox}>
+        {(label) => (
+          <text flexShrink={0} fg={props.color}>
+            {" "}
+            {label()}
+          </text>
+        )}
+      </Show>
     </box>
   )
 }

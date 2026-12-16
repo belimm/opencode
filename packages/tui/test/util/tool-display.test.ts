@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test"
 import { stringWidth } from "../../src/util/string-width"
 import {
   canonicalToolName,
+  executeCalls,
   finiteNumber,
   fitExecuteCallSummary,
   primitiveInputSummary,
+  sandboxLabel,
   toolDisplayMetadata,
   webSearchProviderLabel,
 } from "../../src/util/tool-display"
@@ -19,6 +21,39 @@ test("normalizes shared tool primitives", () => {
   expect([finiteNumber(-1.5), finiteNumber(Number.NaN), finiteNumber("1")]).toEqual([-1.5, undefined, undefined])
   expect(primitiveInputSummary({ command: "pwd", count: 2, nested: {} })).toBe("[command=pwd, count=2]")
   expect(primitiveInputSummary({ path: "src/a.ts", line: 2 }, ["path"])).toBe("[line=2]")
+})
+
+describe("sandboxLabel", () => {
+  test("says how a command was confined, or why it was not", () => {
+    expect(sandboxLabel({ active: true, network: "on" })).toBe("Sandboxed")
+    expect(sandboxLabel({ active: true, network: "off" })).toBe("Sandboxed, network off")
+    expect(sandboxLabel({ active: false, escalated: true, reason: "needs the keychain" })).toBe(
+      "Outside sandbox (approved)",
+    )
+    expect(sandboxLabel({ active: false, reason: "the sandbox needs macOS" })).toBe(
+      "Not sandboxed: the sandbox needs macOS",
+    )
+    expect(sandboxLabel({ active: false })).toBe("Not sandboxed")
+  })
+
+  test("marks nothing for a call without a record", () => {
+    for (const value of [undefined, null, "on", {}, { active: "yes" }, [true]])
+      expect(sandboxLabel(value)).toBeUndefined()
+  })
+
+  test("reaches a Code Mode row through the call's own metadata", () => {
+    expect(
+      executeCalls([
+        { tool: "shell", status: "completed", input: { command: "ls" }, metadata: { sandbox: { active: true } } },
+        { tool: "shell", status: "completed", input: { command: "ls" }, metadata: { exit: 0 } },
+        { tool: "read", status: "completed", input: { path: "a.ts" } },
+      ]),
+    ).toEqual([
+      { tool: "shell", status: "completed", input: { command: "ls" }, sandbox: "Sandboxed" },
+      { tool: "shell", status: "completed", input: { command: "ls" } },
+      { tool: "read", status: "completed", input: { path: "a.ts" } },
+    ])
+  })
 })
 
 describe("webSearchProviderLabel", () => {
