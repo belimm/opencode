@@ -120,6 +120,9 @@ describe("ShellSandbox.blocked", () => {
     expect(ShellSandbox.blocked({ output: refused, exit: 1, sandbox: { active: true, network: "on" } })).toBe(true)
     // A signal ended it, so there is no exit code.
     expect(ShellSandbox.blocked({ output: refused, sandbox: { active: true, network: "on" } })).toBe(true)
+    // Node and Bun spell it in lower case.
+    const node = "Error: EPERM: operation not permitted, open '/etc/x'\n"
+    expect(ShellSandbox.blocked({ output: node, exit: 1, sandbox: { active: true, network: "on" } })).toBe(true)
   })
 
   test("does not hold when the command succeeded, printed no refusal, or was not confined", () => {

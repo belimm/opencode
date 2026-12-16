@@ -63,8 +63,9 @@ const decodeStatus = Schema.decodeUnknownOption(Status)
 /** The status `Shell.create` kept for a shell, when its caller asked for the sandbox. */
 export const status = (metadata: Shell.Metadata) => Option.getOrUndefined(decodeStatus(metadata.sandbox))
 
-// What the system says when Seatbelt refuses an operation. Other refusals say it too.
-const refusal = "Operation not permitted"
+// What the system says when Seatbelt refuses an operation, as a shell tool prints it or as Node and Bun do
+// ("EPERM: operation not permitted"). Other refusals say it too.
+const refusal = /operation not permitted/i
 
 /** What a model is told when a confined command failed and printed a refusal. */
 export const blockedNotice =
@@ -72,7 +73,7 @@ export const blockedNotice =
 
 /** Whether a finished command ran confined, failed, and printed a refusal. */
 export const blocked = (output: { readonly output: string; readonly exit?: number; readonly sandbox?: Status }) =>
-  output.sandbox?.active === true && output.exit !== 0 && output.output.includes(refusal)
+  output.sandbox?.active === true && output.exit !== 0 && refusal.test(output.output)
 
 // Why a command ran without the sandbox its caller asked for. The user reads these.
 export const reasons = {
