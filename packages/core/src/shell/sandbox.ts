@@ -25,6 +25,13 @@ export const secrets = [".ssh", ".aws", ".gnupg", ".config/gh", ".netrc", "Libra
 // could write one could change its own limits.
 export const configFiles = ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"]
 
+// The variable names the repo's own tests treat as credentials (`test/fixture/credentials.ts`): a provider's
+// prefix, or an ending that names a secret.
+const credentialNames = [
+  /^(?:AWS|AZURE|GOOGLE|GCP|GCLOUD|VERTEX|OPENAI|ANTHROPIC|GEMINI|XAI|CLOUDFLARE|CF_AIG|SNOWFLAKE|AICORE|GITLAB|NPM_CONFIG)_/i,
+  /(?:^|_)(?:API_KEY|AUTHORIZATION|TOKEN|SECRET|PASSWORD|CREDENTIALS?)$/i,
+]
+
 // Seatbelt matches real paths: every path has its symlinks resolved and no trailing slash.
 export type Policy = {
   /** Folders the command can write in. */
@@ -77,6 +84,15 @@ export const Probe = Context.Reference<
           Effect.orElseSucceed(() => reasons.probe),
         ),
 })
+
+/** `env` without the variables named like credentials, except the names in `allow`. It looks at names only. */
+export function scrub<Value>(env: Readonly<Record<string, Value>>, allow: readonly string[]) {
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([name]) => allow.includes(name) || !credentialNames.some((pattern) => pattern.test(name)),
+    ),
+  )
+}
 
 /** A path from the settings as an absolute one: a leading `~` is the home folder, a relative path is in the project. */
 export function expand(entry: string, home: string, project: string) {

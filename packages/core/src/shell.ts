@@ -1003,7 +1003,7 @@ const layer = () =>
           ]),
           network: settings?.network ?? "on",
         }
-        return { status: { active: true, network: policy.network }, policy }
+        return { status: { active: true, network: policy.network }, policy, env_allow: settings?.env_allow ?? [] }
       })
 
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(
@@ -1014,9 +1014,12 @@ const layer = () =>
         const workingDirectory = yield* currentWorkingDirectory
         const target = input.environment ?? workingDirectory.environment
         const confined = input.sandbox ? yield* confine(input.sandbox, target) : undefined
-        const baseEnv = target.local
+        const inherited = target.local
           ? ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.get(sessionID) : undefined) ?? process.env)
           : undefined
+        // A confined command does not inherit variables named like credentials. The hooks run after this, so a
+        // variable one of them sets on purpose still reaches the command.
+        const baseEnv = inherited && confined?.policy ? ShellSandbox.scrub(inherited, confined.env_allow) : inherited
         const cwdBase = workingDirectory.environment.id === target.id ? workingDirectory.absolute : location.directory
         const invocation: ShellCreateBefore = {
           command: input.command,

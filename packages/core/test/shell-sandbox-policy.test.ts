@@ -82,6 +82,37 @@ describe("ShellSandbox.wrap", () => {
   })
 })
 
+describe("ShellSandbox.scrub", () => {
+  test("drops the variables named like credentials and keeps the rest", () => {
+    expect(
+      ShellSandbox.scrub(
+        {
+          PATH: "/usr/bin",
+          HOME: "/Users/me",
+          LANG: "en_US.UTF-8",
+          TOKENIZER: "fast",
+          SECRETARY: "none",
+          OPENAI_API_KEY: "a",
+          anthropic_base_url: "b",
+          AWS_PROFILE: "c",
+          GITHUB_TOKEN: "d",
+          npm_config_registry: "e",
+          DB_PASSWORD: "f",
+          TOKEN: "g",
+          APP_CREDENTIALS: "h",
+        },
+        [],
+      ),
+    ).toEqual({ PATH: "/usr/bin", HOME: "/Users/me", LANG: "en_US.UTF-8", TOKENIZER: "fast", SECRETARY: "none" })
+  })
+
+  test("keeps a name the settings allow, matched exactly", () => {
+    expect(ShellSandbox.scrub({ GITHUB_TOKEN: "d", GITLAB_TOKEN: "e", github_token: "f" }, ["GITHUB_TOKEN"])).toEqual({
+      GITHUB_TOKEN: "d",
+    })
+  })
+})
+
 describe("ShellSandbox.expand", () => {
   test("reads a leading ~ as the home folder and a relative path as inside the project", () => {
     expect(ShellSandbox.expand("~", "/Users/me", "/work/project")).toBe("/Users/me")
@@ -211,6 +242,71 @@ describe("Shell.create with the sandbox", () => {
           }),
         )
         .pipe(Effect.provideService(ShellSandbox.Probe, () => Effect.die("the probe must not run")))
+    }),
+  )
+
+  it.live("keeps variables named like credentials from a confined command, but not what a hook adds", () =>
+    Effect.gen(function* () {
+      const env = yield* daemonShells([
+        new Document({
+          type: "document",
+          info: new Info({
+            experimental: new ConfigExperimental.Info({
+              sandbox: new ConfigSandbox.Info({ env_allow: ["OPENCODE_TEST_ALLOWED_TOKEN"] }),
+            }),
+          }),
+        }),
+      ])
+      process.env.OPENCODE_TEST_SANDBOX_TOKEN = "inherited"
+      process.env.OPENCODE_TEST_ALLOWED_TOKEN = "allowed"
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          delete process.env.OPENCODE_TEST_SANDBOX_TOKEN
+          delete process.env.OPENCODE_TEST_ALLOWED_TOKEN
+        }),
+      )
+      yield* env
+        .withShell(env.directory, (shell) =>
+          Effect.gen(function* () {
+            yield* shell.create({ shell: "/bin/sh", command: "echo hi", sandbox: { tempRoots: [] } }, (invocation) =>
+              Effect.sync(() => {
+                // The hooks see the environment already without the inherited credentials.
+                expect(invocation.env).not.toHaveProperty("OPENCODE_TEST_SANDBOX_TOKEN")
+                invocation.env.OPENCODE_TEST_HOOK_TOKEN = "from a hook"
+              }),
+            )
+            const [request] = env.created()
+            expect(request?.env).not.toHaveProperty("OPENCODE_TEST_SANDBOX_TOKEN")
+            expect(request?.env).toMatchObject({
+              OPENCODE_TEST_ALLOWED_TOKEN: "allowed",
+              OPENCODE_TEST_HOOK_TOKEN: "from a hook",
+              PATH: process.env.PATH,
+              HOME: process.env.HOME,
+              TERM: "xterm-256color",
+            })
+          }),
+        )
+        .pipe(usable)
+    }),
+  )
+
+  it.live("leaves the environment alone when the command is not confined", () =>
+    Effect.gen(function* () {
+      const env = yield* daemonShells()
+      process.env.OPENCODE_TEST_SANDBOX_TOKEN = "inherited"
+      yield* Effect.addFinalizer(() => Effect.sync(() => delete process.env.OPENCODE_TEST_SANDBOX_TOKEN))
+      yield* env
+        .withShell(env.directory, (shell) =>
+          Effect.gen(function* () {
+            yield* shell.create({ shell: "/bin/sh", command: "echo one", sandbox: { tempRoots: [] } })
+            yield* shell.create({ shell: "/bin/sh", command: "echo two" })
+            expect(env.created().map((request) => request.env)).toEqual([
+              expect.objectContaining({ OPENCODE_TEST_SANDBOX_TOKEN: "inherited" }),
+              expect.objectContaining({ OPENCODE_TEST_SANDBOX_TOKEN: "inherited" }),
+            ])
+          }),
+        )
+        .pipe(Effect.provideService(ShellSandbox.Probe, () => Effect.succeed("no sandbox in this test")))
     }),
   )
 
