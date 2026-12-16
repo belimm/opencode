@@ -274,6 +274,12 @@ const sandboxIt = testEffect(
     Layer.provide(Layer.succeed(ShellSandbox.Probe, () => Effect.succeed(undefined))),
   ),
 )
+const sandboxCodeModeIt = testEffect(
+  fakeDaemonLayer.pipe(
+    Layer.provide(Layer.succeed(Flag.Overrides, "shell_sandbox,full_codemode,codemode_shell_timeout")),
+    Layer.provide(Layer.succeed(ShellSandbox.Probe, () => Effect.succeed(undefined))),
+  ),
+)
 const permissionIt = testEffect(
   AppNodeBuilder.build(LayerNode.group([nodes, PermissionSaved.node]), [
     SessionExecution.node.replace(executionNode),
@@ -4491,6 +4497,50 @@ describe("ShellTool in the sandbox", () => {
           expect(settled.status).toBe("error")
           expect(assertions.map((input) => input.action)).toEqual(["shell_unsandboxed"])
           expect(fake?.ops).not.toContain("create_pipe")
+        }),
+      )
+    }),
+  )
+
+  sandboxCodeModeIt.live("keeps the sandbox record on a Code Mode row, and out of what the model reads", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const fiber = yield* runScript(registry, "call-cm-sandbox", {
+            code: `return await tools.shell({ command: "work" })`,
+          }).pipe(Effect.forkChild({ startImmediately: true }))
+          yield* waitUntil(Effect.sync(() => fake?.processes[0] !== undefined))
+          expect(created()?.program).toBe("/usr/bin/sandbox-exec")
+          fake?.exit(fake.processes[0]!.id, 0)
+          const result = yield* Fiber.join(fiber)
+          expect(result.status).toBe("completed")
+          expect(result.metadata?.toolCalls).toEqual([
+            {
+              tool: "shell",
+              status: "completed",
+              input: { command: "work" },
+              metadata: { sandbox: { active: true, network: "on" } },
+            },
+          ])
+          expect(result.output.toolCalls).toEqual([{ tool: "shell", status: "completed", input: { command: "work" } }])
+          expect(result.output.output).not.toContain("sandbox")
+        }),
+      )
+    }),
+  )
+
+  codeModeIt.live("leaves a Code Mode row as it was while the flag is off", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const result = yield* runScript(registry, "call-cm-plain", {
+            code: `return await tools.shell(${JSON.stringify({ command: helloCommand })})`,
+          })
+          expect(result.metadata?.toolCalls).toEqual([
+            { tool: "shell", status: "completed", input: { command: helloCommand } },
+          ])
         }),
       )
     }),

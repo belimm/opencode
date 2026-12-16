@@ -859,6 +859,15 @@ export const create = (options: {
                 // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
                 yield* CodeModeDiffs.around(diffs, settled.name, settled.input, Effect.succeed(settled.result))
                 yield* collect(settled.index, settled.result)
+                // A durable call's row keeps none of its metadata, except how the sandbox confined a shell command:
+                // the row is the only place that shows it.
+                const sandbox = jsonValue(settled.result.metadata?.sandbox)
+                if (sandbox === undefined) return
+                yield* record((items) => {
+                  const row = keys.get(call.key)
+                  if (row === undefined || row >= items.length) return
+                  items[row] = { ...items[row], metadata: { sandbox } }
+                })
               }),
             ),
           }),
