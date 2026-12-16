@@ -1,6 +1,11 @@
 export * as ShellSandbox from "./sandbox.js"
 
 import path from "path"
+import { Context, Effect, Option, Schema } from "effect"
+import { ChildProcess, type ChildProcessSpawner } from "effect/process"
+import type { Shell } from "@opencode/schema/shell"
+
+const program = "/usr/bin/sandbox-exec"
 
 // Under the home folder. Package managers fill these while they install, so they stay writable.
 export const caches = [
@@ -32,6 +37,47 @@ export type Policy = {
   readonly network: "on" | "off"
 }
 
+/**
+ * What became of a command whose caller asked for the sandbox, kept as `sandbox` in the shell's metadata. It never
+ * holds a variable's value or a file's content.
+ */
+export const Status = Schema.Struct({
+  active: Schema.Boolean,
+  network: Schema.optionalKey(Schema.Literals(["on", "off"])),
+  // Why the command ran without the sandbox, in words the user reads.
+  reason: Schema.optionalKey(Schema.String),
+})
+export type Status = typeof Status.Type
+
+const decodeStatus = Schema.decodeUnknownOption(Status)
+
+/** The status `Shell.create` kept for a shell, when its caller asked for the sandbox. */
+export const status = (metadata: Shell.Metadata) => Option.getOrUndefined(decodeStatus(metadata.sandbox))
+
+// Why a command ran without the sandbox its caller asked for. The user reads these.
+export const reasons = {
+  platform: "the sandbox needs macOS",
+  probe: "sandbox-exec could not start a sandbox on this machine",
+  remote: "the command does not run on this machine",
+}
+
+/**
+ * Says why this machine cannot confine a command, or nothing when it can, by starting one harmless command under
+ * sandbox-exec: the tool is deprecated, and it fails when the server itself already runs inside a sandbox.
+ */
+export const Probe = Context.Reference<
+  (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) => Effect.Effect<string | undefined>
+>("@opencode/ShellSandbox/Probe", {
+  defaultValue: () => (spawner) =>
+    process.platform !== "darwin"
+      ? Effect.succeed(reasons.platform)
+      : spawner.exitCode(ChildProcess.make(program, ["-p", "(version 1)(allow default)", "/usr/bin/true"])).pipe(
+          Effect.map((code) => (code === 0 ? undefined : reasons.probe)),
+          Effect.timeout("10 seconds"),
+          Effect.orElseSucceed(() => reasons.probe),
+        ),
+})
+
 /** A path from the settings as an absolute one: a leading `~` is the home folder, a relative path is in the project. */
 export function expand(entry: string, home: string, project: string) {
   return path.resolve(project, entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry)
@@ -60,7 +106,7 @@ export function wrap(policy: Policy, shell: string, args: readonly string[]) {
       ? []
       : [`(deny ${operations}`, ...list.map((param) => `  (${filter} (param "${param.name}"))`), ")"]
   return {
-    program: "/usr/bin/sandbox-exec",
+    program,
     args: [
       "-p",
       [

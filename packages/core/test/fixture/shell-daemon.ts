@@ -18,7 +18,7 @@ import { fakeDaemon } from "./persistent-pty-daemon"
 import { tmpdirScoped } from "./tmpdir"
 
 // One fake daemon and data directory shared by every Location (and server) a test builds.
-export const daemonShells = Effect.fn(function* () {
+export const daemonShells = Effect.fn(function* (config: Parameters<typeof Config.testLayer>[0] = []) {
   const daemon = yield* fakeDaemon()
   const data = (yield* tmpdirScoped()).path
   const global = Global.layerWith({ data, state: path.join(data, "state") })
@@ -50,7 +50,7 @@ export const daemonShells = Effect.fn(function* () {
         ),
       ),
       Global.node.replace(global),
-      Config.node.replace(Config.testLayer()),
+      Config.node.replace(Config.testLayer(config)),
       Environment.node.replace(environment),
       PersistentPty.node.replace(Layer.succeed(PersistentPty.Service, pty)),
     ])

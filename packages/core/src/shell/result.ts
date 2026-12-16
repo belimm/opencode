@@ -3,6 +3,7 @@ export * as ShellResult from "./result.js"
 import os from "os"
 import type { Shell } from "@opencode/schema/shell"
 import { BackgroundResult } from "../session/background-result.js"
+import { ShellSandbox } from "./sandbox.js"
 
 export type Result = {
   info: Shell.Info
@@ -10,7 +11,16 @@ export type Result = {
   capture: { output: string; truncated: boolean; killed?: string } | undefined
 }
 
-type Output = { output: string; truncated: boolean; exit?: number; signal?: string; timeout?: boolean; killed?: string }
+type Output = {
+  output: string
+  truncated: boolean
+  exit?: number
+  signal?: string
+  timeout?: boolean
+  killed?: string
+  // Set for a command whose caller asked for the sandbox, whether or not it ran in it.
+  sandbox?: ShellSandbox.Status
+}
 
 /** What the model reads for a command that printed nothing; the output itself stays empty. A failed exit has its own notice. */
 export const noOutput = (exit?: number) => (exit === 0 ? "(no output, exit code 0)" : "(no output)")
@@ -24,6 +34,7 @@ export const unavailable: Shell.Output = {
 }
 
 export function output(result: Result): Output {
+  const sandbox = ShellSandbox.status(result.info.metadata)
   return {
     output: result.capture?.output ?? unavailable.output,
     truncated: result.capture?.truncated ?? false,
@@ -31,6 +42,7 @@ export function output(result: Result): Output {
     ...(result.info.signal !== undefined ? { signal: result.info.signal } : {}),
     ...(result.info.status === "timeout" ? { timeout: true } : {}),
     ...(result.capture?.killed !== undefined ? { killed: result.capture.killed } : {}),
+    ...(sandbox !== undefined ? { sandbox } : {}),
   }
 }
 
@@ -73,6 +85,7 @@ export function metadata(output: Output) {
     ...(output.signal !== undefined ? { signal: output.signal } : {}),
     ...(output.timeout !== undefined ? { timeout: output.timeout } : {}),
     ...(output.killed !== undefined ? { killed: true } : {}),
+    ...(output.sandbox !== undefined ? { sandbox: output.sandbox } : {}),
   }
 }
 

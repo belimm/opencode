@@ -88,7 +88,8 @@ type CreateInput = Shell.CreateInput & {
   // Where the working directory lives, and so where the command runs. The Location's own environment when unset.
   environment?: Environment.Interface
   // Runs a local command in the macOS sandbox, where it can write to the project, these temp roots and what the
-  // settings add. Unset runs it unconfined.
+  // settings add. Unset runs it unconfined, and so does a machine the sandbox does not work on: `metadata.sandbox`
+  // then says why.
   sandbox?: { readonly tempRoots: readonly string[] }
 }
 
@@ -964,8 +965,23 @@ const layer = () =>
         return { info, capture }
       })
 
-      // What a confined command may touch. Read for each command, so a changed setting applies to the next one.
-      const sandboxPolicy = Effect.fnUntraced(function* (tempRoots: readonly string[]) {
+      const sandboxProbe = yield* ShellSandbox.Probe
+      // Asked once per Location, by its first command that wants the sandbox. Suspended, so a Location whose
+      // commands never ask builds no probe command at all.
+      const sandboxUnavailable = yield* Effect.cached(
+        Effect.suspend(() =>
+          environment.local ? sandboxProbe(environment.spawner) : Effect.succeed(ShellSandbox.reasons.remote),
+        ),
+      )
+      // Whether a command whose caller wants it confined is, and with what limits. Where the sandbox is unavailable
+      // the command runs as it would without it, and the status says why. Settings are read for each command, so a
+      // change applies to the next one.
+      const confine = Effect.fnUntraced(function* (
+        request: NonNullable<CreateInput["sandbox"]>,
+        target: Environment.Interface,
+      ) {
+        const unavailable = target.local ? yield* sandboxUnavailable : ShellSandbox.reasons.remote
+        if (unavailable !== undefined) return { status: { active: false, reason: unavailable } }
         // Read per field so a later config that sets other experimental options doesn't hide this one.
         const settings = (yield* config.entries()).findLast(
           (entry): entry is Document => entry.type === "document" && entry.info.experimental?.sandbox !== undefined,
@@ -973,10 +989,10 @@ const layer = () =>
         const home = yield* fs.resolve(global.home)
         const project = yield* fs.resolve(location.project.directory)
         const real = (paths: readonly string[]) => Effect.forEach(paths, (item) => fs.resolve(item))
-        return {
+        const policy: ShellSandbox.Policy = {
           writable: yield* real([
             project,
-            ...tempRoots,
+            ...request.tempRoots,
             ...ShellSandbox.caches.map((folder) => path.join(home, folder)),
             ...(settings?.write ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
           ]),
@@ -986,7 +1002,8 @@ const layer = () =>
             ...(settings?.deny_read ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
           ]),
           network: settings?.network ?? "on",
-        } satisfies ShellSandbox.Policy
+        }
+        return { status: { active: true, network: policy.network }, policy }
       })
 
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(
@@ -996,6 +1013,7 @@ const layer = () =>
         const sessionID = input.metadata?.sessionID
         const workingDirectory = yield* currentWorkingDirectory
         const target = input.environment ?? workingDirectory.environment
+        const confined = input.sandbox ? yield* confine(input.sandbox, target) : undefined
         const baseEnv = target.local
           ? ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.get(sessionID) : undefined) ?? process.env)
           : undefined
@@ -1014,10 +1032,7 @@ const layer = () =>
         const id = Shell.ID.ascending()
         const args = ShellSelect.args(invocation.shell, invocation.command)
         // Wrapped after the hooks and `before`, which settle the shell and the command and may ask for permission.
-        const sandbox =
-          input.sandbox && target.local && process.platform === "darwin"
-            ? ShellSandbox.wrap(yield* sandboxPolicy(input.sandbox.tempRoots), invocation.shell, args)
-            : undefined
+        const sandbox = confined?.policy ? ShellSandbox.wrap(confined.policy, invocation.shell, args) : undefined
         const storagePath = target.local
           ? path.join(outputDir, `${id}.out`)
           : yield* ShellCapture.remoteStoragePath(target, invocation.cwd, location.project.id, id)
@@ -1043,7 +1058,7 @@ const layer = () =>
           cwd: invocation.cwd,
           shell: invocation.shell,
           file,
-          metadata: input.metadata ?? {},
+          metadata: { ...input.metadata, ...(confined ? { sandbox: confined.status } : {}) },
           time: { started: Date.now() },
         }
         yield* annotate(info)

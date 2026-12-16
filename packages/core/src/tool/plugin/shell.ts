@@ -30,6 +30,7 @@ import { Shell } from "../../shell.js"
 import { ShellPermissions } from "../../shell/permissions.js"
 import { ShellSelect } from "../../shell/select.js"
 import { ShellResult } from "../../shell/result.js"
+import { ShellSandbox } from "../../shell/sandbox.js"
 import { Workspace } from "../../workspace.js"
 import { toolFailure } from "../runtime.js"
 
@@ -189,7 +190,7 @@ const resultMessages = (output: Output, wait: boolean, timeout?: number) => {
 const toolResult = (output: Output, wait: boolean, timeout?: number) => {
   return {
     output: {
-      ...Struct.omit(output, ["exit", "status", "timeout"]),
+      ...Struct.omit(output, ["exit", "status", "timeout", "sandbox"]),
       exitCode: output.exit ?? null,
     },
     content: resultMessages(output, wait, timeout).map((text) => ({
@@ -236,15 +237,19 @@ const backgroundText = (info: ShellSchema.Info, timeout?: number) =>
         ]),
   ].join("\n")
 
-const backgroundResult = (info: ShellSchema.Info, now: number, timeout?: number) => ({
-  output: backgroundText(info, timeout),
-  wallTimeSeconds: wallTimeSeconds(info.time, now),
-  shellID: info.id,
-  fullOutputPath: info.file,
-  ...(info.pid === undefined ? {} : { pid: info.pid }),
-  truncated: false,
-  status: "running" as const,
-})
+const backgroundResult = (info: ShellSchema.Info, now: number, timeout?: number) => {
+  const sandbox = ShellSandbox.status(info.metadata)
+  return {
+    output: backgroundText(info, timeout),
+    wallTimeSeconds: wallTimeSeconds(info.time, now),
+    shellID: info.id,
+    fullOutputPath: info.file,
+    ...(info.pid === undefined ? {} : { pid: info.pid }),
+    ...(sandbox === undefined ? {} : { sandbox }),
+    truncated: false,
+    status: "running" as const,
+  }
+}
 
 // Tells the session how a background command ended, once its job settles.
 const notify = Effect.fnUntraced(function* (
@@ -713,7 +718,9 @@ export const Plugin = {
             )
             // Until start returns its data nothing else can release the shell, so a failure here stops it.
             const started = yield* Effect.gen(function* () {
-              yield* context.progress({ shellID: info.id })
+              const sandbox = ShellSandbox.status(info.metadata)
+              // The row says whether the command is confined from the moment it starts.
+              yield* context.progress({ shellID: info.id, ...(sandbox === undefined ? {} : { sandbox }) })
               return context.automation === undefined
                 ? yield* startJob(jobs, shell, {
                     sessionID: context.sessionID,

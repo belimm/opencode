@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test"
+import { realpathSync } from "node:fs"
+import path from "node:path"
+import { Effect, Schema } from "effect"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
 import { ShellSandbox } from "@opencode/core/shell/sandbox"
+import { Document, Info } from "@opencode/schema/config"
+import { ConfigExperimental } from "@opencode/schema/config/experimental"
+import { ConfigSandbox } from "@opencode/schema/config/sandbox"
+import { Global } from "@opencode/util/global"
+import { daemonShells } from "./fixture/shell-daemon"
+import { tmpdirScoped } from "./fixture/tmpdir"
+import { it } from "./lib/effect"
 
 const policy: ShellSandbox.Policy = {
   writable: ["/work/project", "/private/tmp"],
@@ -107,4 +117,130 @@ describe("ShellSandbox.configPaths", () => {
       ...ConfigDiscovery.names.map((name) => `.opencode/${name}`),
     ])
   })
+})
+
+// These run against the fake process daemon, which records what it is asked to start and starts nothing, with the
+// probe replaced: no test here runs sandbox-exec, so they pass on every platform.
+const usable = Effect.provideService(ShellSandbox.Probe, () => Effect.succeed(undefined))
+// The arguments the daemon was given: the profile, the -D parameters, then the shell and its own arguments.
+const argsOf = Schema.decodeUnknownSync(Schema.Array(Schema.String))
+const param = (args: readonly string[], name: string) =>
+  args.find((item) => item.startsWith(`${name}=`))?.slice(name.length + 1)
+
+describe("Shell.create with the sandbox", () => {
+  it.live("runs a command its caller wants confined under sandbox-exec and keeps the status", () =>
+    Effect.gen(function* () {
+      const env = yield* daemonShells()
+      const temp = (yield* tmpdirScoped()).path
+      const project = realpathSync(env.directory)
+      const home = realpathSync(Global.Path.home)
+      yield* env
+        .withShell(env.directory, (shell) =>
+          Effect.gen(function* () {
+            const info = yield* shell.create({
+              shell: "/bin/sh",
+              command: "echo hi",
+              metadata: { sessionID: "ses_test" },
+              sandbox: { tempRoots: [temp] },
+            })
+            const [request] = env.created()
+            const args = argsOf(request?.args)
+            expect(request?.program).toBe("/usr/bin/sandbox-exec")
+            expect(args.slice(-3)).toEqual(["/bin/sh", "-c", "echo hi"])
+            // The project, the caller's temp root, then the package caches under the home folder.
+            expect(param(args, "WRITE_0")).toBe(project)
+            expect(param(args, "WRITE_1")).toBe(realpathSync(temp))
+            expect(param(args, `WRITE_${1 + ShellSandbox.caches.length}`)).toBe(path.join(home, "go/pkg/mod"))
+            expect(param(args, `WRITE_${2 + ShellSandbox.caches.length}`)).toBeUndefined()
+            expect(param(args, "GUARD_0")).toBe(path.join(project, "opencode.json"))
+            expect(param(args, "UNREADABLE_0")).toBe(path.join(home, ".ssh"))
+            expect(param(args, `UNREADABLE_${ShellSandbox.secrets.length}`)).toBeUndefined()
+            expect(args[1]).not.toContain("network")
+            // The shell stays the one the command runs in, and the status survives a restart with the metadata.
+            expect(info.shell).toBe("/bin/sh")
+            expect(info.metadata).toEqual({ sessionID: "ses_test", sandbox: { active: true, network: "on" } })
+            expect(request?.metadata).toMatchObject({
+              shell: "/bin/sh",
+              metadata: { sandbox: { active: true, network: "on" } },
+            })
+            expect(env.spawned()).toBe(0)
+          }),
+        )
+        .pipe(usable)
+    }),
+  )
+
+  it.live("runs the command as before where the sandbox is unavailable, says why, and asks once", () =>
+    Effect.gen(function* () {
+      const env = yield* daemonShells()
+      const asked: number[] = []
+      yield* env
+        .withShell(env.directory, (shell) =>
+          Effect.gen(function* () {
+            const first = yield* shell.create({ shell: "/bin/sh", command: "echo one", sandbox: { tempRoots: [] } })
+            const second = yield* shell.create({ shell: "/bin/sh", command: "echo two", sandbox: { tempRoots: [] } })
+            expect(env.created().map((request) => [request.program, request.args])).toEqual([
+              ["/bin/sh", ["-c", "echo one"]],
+              ["/bin/sh", ["-c", "echo two"]],
+            ])
+            expect(first.metadata).toEqual({ sandbox: { active: false, reason: "no sandbox in this test" } })
+            expect(second.metadata).toEqual(first.metadata)
+            expect(asked).toHaveLength(1)
+          }),
+        )
+        .pipe(
+          Effect.provideService(ShellSandbox.Probe, () =>
+            Effect.sync(() => {
+              asked.push(1)
+              return "no sandbox in this test"
+            }),
+          ),
+        )
+    }),
+  )
+
+  it.live("leaves a command alone when its caller did not ask for the sandbox", () =>
+    Effect.gen(function* () {
+      const env = yield* daemonShells()
+      yield* env
+        .withShell(env.directory, (shell) =>
+          Effect.gen(function* () {
+            const info = yield* shell.create({ shell: "/bin/sh", command: "echo hi" })
+            expect(env.created()[0]).toMatchObject({ program: "/bin/sh", args: ["-c", "echo hi"] })
+            expect(info.metadata).toEqual({})
+          }),
+        )
+        .pipe(Effect.provideService(ShellSandbox.Probe, () => Effect.die("the probe must not run")))
+    }),
+  )
+
+  it.live("adds the settings to the built-in limits", () =>
+    Effect.gen(function* () {
+      const env = yield* daemonShells([
+        new Document({
+          type: "document",
+          info: new Info({
+            experimental: new ConfigExperimental.Info({
+              sandbox: new ConfigSandbox.Info({ network: "off", write: ["~/.gradle", "out"], deny_read: ["~/.kube"] }),
+            }),
+          }),
+        }),
+      ])
+      const project = realpathSync(env.directory)
+      const home = realpathSync(Global.Path.home)
+      yield* env
+        .withShell(env.directory, (shell) =>
+          Effect.gen(function* () {
+            const info = yield* shell.create({ shell: "/bin/sh", command: "echo hi", sandbox: { tempRoots: [] } })
+            const args = argsOf(env.created()[0]?.args)
+            expect(param(args, `WRITE_${1 + ShellSandbox.caches.length}`)).toBe(path.join(home, ".gradle"))
+            expect(param(args, `WRITE_${2 + ShellSandbox.caches.length}`)).toBe(path.join(project, "out"))
+            expect(param(args, `UNREADABLE_${ShellSandbox.secrets.length}`)).toBe(path.join(home, ".kube"))
+            expect(args[1]).toContain("(deny network*)")
+            expect(info.metadata).toEqual({ sandbox: { active: true, network: "off" } })
+          }),
+        )
+        .pipe(usable)
+    }),
+  )
 })
