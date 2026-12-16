@@ -43,6 +43,7 @@ import { EnvSecret } from "./env-secret.js"
 import { Flag } from "./flag.js"
 import { ShellCapture } from "./shell/capture.js"
 import { ShellResult } from "./shell/result.js"
+import { ShellSandbox } from "./shell/sandbox.js"
 import { ShellSelect } from "./shell/select.js"
 import { ToolOutput } from "./tool-output.js"
 
@@ -85,6 +86,8 @@ type CreateInput = Shell.CreateInput & {
   retain?: boolean
   // Where the working directory lives, and so where the command runs. The Location's own environment when unset.
   environment?: Environment.Interface
+  // Confines a local command's writes to the project and these temp roots (macOS only). Unset runs it unconfined.
+  sandbox?: { readonly tempRoots: readonly string[] }
 }
 
 // What a server needs to take a daemon-run command back after a restart, kept in the daemon's metadata.
@@ -130,6 +133,8 @@ type Run = {
 }
 type RunCreateInput = {
   readonly info: Info
+  // What a local spawn executes: `info.shell`, or the sandbox wrapper that runs it.
+  readonly program: string
   readonly args: readonly string[]
   readonly env: Readonly<Record<string, string>>
   readonly timeout: number
@@ -641,7 +646,7 @@ export const daemonNode = makeGlobalNode({
           start: (input) =>
             pty
               .createPipe({
-                program: input.info.shell,
+                program: input.program,
                 args: input.args,
                 cwd: input.info.cwd,
                 env: input.env,
@@ -981,6 +986,18 @@ const layer = () =>
 
         const id = Shell.ID.ascending()
         const args = ShellSelect.args(invocation.shell, invocation.command)
+        // Wrapped after the hooks and `before`, which settle the shell and the command and may ask for permission.
+        const sandbox =
+          input.sandbox && target.local && process.platform === "darwin"
+            ? ShellSandbox.wrap(
+                {
+                  project: yield* fs.resolve(location.project.directory),
+                  tempRoots: yield* Effect.forEach(input.sandbox.tempRoots, (root) => fs.resolve(root)),
+                },
+                invocation.shell,
+                args,
+              )
+            : undefined
         const storagePath = target.local
           ? path.join(outputDir, `${id}.out`)
           : yield* ShellCapture.remoteStoragePath(target, invocation.cwd, location.project.id, id)
@@ -1013,7 +1030,8 @@ const layer = () =>
 
         const baseInput: RunCreateInput = {
           info,
-          args,
+          program: sandbox?.program ?? invocation.shell,
+          args: sandbox?.args ?? args,
           env: Object.fromEntries(
             Object.entries(invocation.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
           ),
@@ -1162,7 +1180,7 @@ const spawnProcess = (
       if (input.target.local) {
         const handle = yield* input.target.spawner
           .spawn(
-            ChildProcess.make(input.info.shell, input.args, {
+            ChildProcess.make(input.program, input.args, {
               cwd: input.info.cwd,
               env: input.env,
               // Local invocations already include the base host/session env (with hook removals applied).

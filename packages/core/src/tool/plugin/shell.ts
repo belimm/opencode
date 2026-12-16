@@ -7,6 +7,7 @@ import { ID } from "@opencode/schema/shell"
 import type { Shell as ShellSchema } from "@opencode/schema/shell"
 import { ShellPersistent } from "@opencode/schema/shell-persistent"
 import { Tool } from "@opencode/schema/tool"
+import os from "os"
 import path from "path"
 import { Clock, Deferred, Effect, Exit, Fiber, Option, PlatformError, Schema, Stream, Struct } from "effect"
 import { Agent } from "../../agent.js"
@@ -667,6 +668,8 @@ export const Plugin = {
                   assistantMessageID: context.messageID,
                   callID: context.id,
                 },
+                // Only the shell tool opts in: every other caller of `Shell.create` runs its command unconfined.
+                sandbox: { tempRoots: [os.tmpdir(), "/tmp"] },
               },
               (invocation) =>
                 Effect.gen(function* () {
