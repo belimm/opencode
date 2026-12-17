@@ -152,14 +152,17 @@ describe("ShellSandbox.configPaths", () => {
       "/work/project/opencode.jsonc",
       "/work/project/.opencode/opencode.json",
       "/work/project/.opencode/opencode.jsonc",
+      "/work/project/.opencode",
       "/work/opencode.json",
       "/work/opencode.jsonc",
       "/work/.opencode/opencode.json",
       "/work/.opencode/opencode.jsonc",
+      "/work/.opencode",
       "/opencode.json",
       "/opencode.jsonc",
       "/.opencode/opencode.json",
       "/.opencode/opencode.jsonc",
+      "/.opencode",
     ])
   })
 

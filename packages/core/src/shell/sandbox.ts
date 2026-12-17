@@ -113,11 +113,15 @@ export function expand(entry: string, home: string, project: string) {
   return path.resolve(project, entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry)
 }
 
-/** The config files of `directory` and of every folder above it, which is where the app looks for them. */
+/**
+ * The config files of `directory` and of every folder above it, which is where the app looks for them, and each
+ * `.opencode` folder itself: a folder moved into place under that name would bring a config file with it.
+ */
 export function configPaths(directory: string): string[] {
   const parent = path.dirname(directory)
   return [
     ...configFiles.map((name) => path.join(directory, name)),
+    path.join(directory, ".opencode"),
     ...(parent === directory ? [] : configPaths(parent)),
   ]
 }

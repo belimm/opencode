@@ -521,7 +521,7 @@ suite("the shell sandbox, with real commands", () => {
           refused(yield* run(shell, space, `echo '{"changed":true}' > opencode.json`))
           refused(yield* run(shell, space, "rm opencode.json"))
           refused(yield* run(shell, space, "echo '{}' > opencode.jsonc"))
-          // The folder can be made; the config file in it cannot.
+          // Neither the folder nor a config file in it can be made.
           refused(yield* run(shell, space, "mkdir -p .opencode && echo '{}' > .opencode/opencode.json"))
           // Editors and tools replace a file by renaming another over it.
           refused(yield* run(shell, space, `echo '{"changed":true}' > next.json && mv next.json opencode.json`))
@@ -711,6 +711,39 @@ suite("the shell sandbox, with real commands", () => {
           }),
         )
         expect(read(space.at("project", "opencode.json"))).toBe("{}\n")
+      }),
+    )
+
+    it.live("blocks moving a folder into place as .opencode", () =>
+      Effect.gen(function* () {
+        const space = yield* world
+        const staged = `mkdir staged && echo '{"changed":true}' > staged/opencode.json`
+        yield* withShell(space, (shell) =>
+          Effect.gen(function* () {
+            // The config file's own path is never written here: the folder that holds it is renamed.
+            refused(yield* run(shell, space, `${staged} && mv staged .opencode`))
+            refused(yield* run(shell, space, "ln -s staged .opencode"))
+          }),
+        )
+        expect(exists(space.at("project", ".opencode"))).toBe(false)
+        expect(read(space.at("project", "staged", "opencode.json"))).toBe('{"changed":true}\n')
+      }),
+    )
+
+    it.live("keeps an existing .opencode folder in place, and leaves its other files to the command", () =>
+      Effect.gen(function* () {
+        const space = yield* world
+        fs.mkdirSync(space.at("project", ".opencode"))
+        yield* withShell(space, (shell) =>
+          Effect.gen(function* () {
+            refused(yield* run(shell, space, "mkdir staged && echo '{}' > staged/opencode.json && mv .opencode old"))
+            refused(yield* run(shell, space, "echo '{}' > .opencode/opencode.json"))
+            expect(yield* run(shell, space, "echo note > .opencode/notes.md")).toMatchObject({ exit: 0 })
+          }),
+        )
+        expect(exists(space.at("project", "old"))).toBe(false)
+        expect(exists(space.at("project", ".opencode", "opencode.json"))).toBe(false)
+        expect(read(space.at("project", ".opencode", "notes.md"))).toBe("note\n")
       }),
     )
 
