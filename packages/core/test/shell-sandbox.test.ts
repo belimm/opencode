@@ -803,6 +803,23 @@ suite("the shell sandbox, with real commands", () => {
       }),
     )
 
+    it.live("blocks a hard link or a clone that would land outside the project or on a config file's name", () =>
+      Effect.gen(function* () {
+        const space = yield* world
+        yield* withShell(space, (shell) =>
+          Effect.gen(function* () {
+            // Made from files the command owns: what stops these is where they would land.
+            expect(yield* run(shell, space, "echo mine > mine.txt && echo '{}' > mine.json")).toMatchObject({ exit: 0 })
+            refused(yield* run(shell, space, `ln mine.txt ${q(space.at("victim", "planted.txt"))}`))
+            refused(yield* run(shell, space, `cp -c mine.txt ${q(space.at("victim", "cloned.txt"))}`))
+            refused(yield* run(shell, space, "ln mine.json opencode.jsonc"))
+          }),
+        )
+        expect(fs.readdirSync(space.victim)).toEqual(["keep.txt"])
+        expect(exists(space.at("project", "opencode.jsonc"))).toBe(false)
+      }),
+    )
+
     it.live("blocks moving a folder into place as .opencode", () =>
       Effect.gen(function* () {
         const space = yield* world

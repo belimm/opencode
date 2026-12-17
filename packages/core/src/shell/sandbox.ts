@@ -150,9 +150,9 @@ export function wrap(policy: Policy, shell: string, args: readonly string[]) {
         "(version 1)",
         "(allow default)",
         // The last rule that matches decides, so each deny below overrides the allow above it.
-        // No write rule covers making a hard link or a clone, and both are matched on the file they are made from.
-        // A link is a second path to the same file, and a clone of a folder copies everything in it, so either would
-        // carry a file past the rules below. They are allowed only from where the command can write.
+        // The write rules do not look at the file a hard link or a clone is made from; `file-link` and `file-clone`
+        // do. A link is a second path to the same file, and a clone of a folder copies everything in it, so either
+        // would carry a file past the rules below. They are allowed only from where the command can write.
         "(deny file-write* file-link file-clone)",
         "(allow file-write* file-link file-clone",
         ...writable.map((param) => `  (subpath (param "${param.name}"))`),
