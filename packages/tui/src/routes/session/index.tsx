@@ -58,7 +58,8 @@ import {
   fitExecuteCallSummary,
   finiteNumber,
   primitiveInputSummary,
-  sandboxLabel,
+  sandboxMarker,
+  type SandboxMarker,
   toolDisplayContent,
   toolDisplayMetadata,
   type ExecuteCall,
@@ -3322,11 +3323,15 @@ function InlineTool(props: {
   )
 }
 
-function StatusBadge(props: { children: string; raised?: boolean }) {
+function StatusBadge(props: { children: string; raised?: boolean; warn?: boolean }) {
   const theme = useTheme()
   const background = () => (props.raised ? theme.background.raised.base : theme.background.base)
   return (
-    <text flexShrink={0} bg={theme.decrease(background())} fg={theme.text.muted}>
+    <text
+      flexShrink={0}
+      bg={theme.decrease(background())}
+      fg={props.warn ? theme.text.feedback.warning.base : theme.text.muted}
+    >
       {" "}
       {props.children}{" "}
     </text>
@@ -3442,7 +3447,7 @@ function Shell(props: ToolProps) {
       workdir={stringValue(props.input.workdir)}
       status={props.part.state.status}
       background={props.part.state.status === "completed" && props.metadata.status === "running"}
-      sandbox={sandboxLabel(props.metadata.sandbox)}
+      sandbox={sandboxMarker(props.metadata.sandbox)}
       output={stopped()?.output ?? (stringValue(props.metadata.shellID) ? undefined : props.output)}
       error={stopped()?.notice}
     />
@@ -3466,7 +3471,7 @@ function ShellDisplay(props: {
   workdir?: string
   status: SessionMessageAssistantTool["state"]["status"]
   background?: boolean
-  sandbox?: string
+  sandbox?: SandboxMarker
   output?: string
   error?: string
 }) {
@@ -3615,7 +3620,13 @@ function ShellDisplay(props: {
         <Show when={props.background}>
           <StatusBadge raised>Background</StatusBadge>
         </Show>
-        <Show when={props.sandbox}>{(label) => <StatusBadge raised>{label()}</StatusBadge>}</Show>
+        <Show when={props.sandbox}>
+          {(marker) => (
+            <StatusBadge raised warn={marker().warn}>
+              {marker().label}
+            </StatusBadge>
+          )}
+        </Show>
       </box>
     </BlockTool>
   )
@@ -3817,7 +3828,13 @@ export function subagentModelLabel(
 
 export { executeCallSummary }
 
-export function ExecuteCallSummaryRow(props: { call: ExecuteCall; expanded?: boolean; color?: RGBA }) {
+export function ExecuteCallSummaryRow(props: {
+  call: ExecuteCall
+  expanded?: boolean
+  color?: RGBA
+  /** Colours for the sandbox marker, drawn as a badge like the shell row's. */
+  badge?: { fg: RGBA; bg: RGBA }
+}) {
   let measured: number | undefined
   const [width, setWidth] = createSignal<number>()
   const hasUrl = () =>
@@ -3844,11 +3861,13 @@ export function ExecuteCallSummaryRow(props: { call: ExecuteCall; expanded?: boo
         {summary()}
       </text>
       <Show when={props.call.sandbox}>
-        {(label) => (
-          <text flexShrink={0} fg={props.color}>
-            {" "}
-            {label()}
-          </text>
+        {(marker) => (
+          <box flexShrink={0} paddingLeft={1}>
+            <text fg={props.badge?.fg ?? props.color} bg={props.badge?.bg}>
+              {" "}
+              {marker().label}{" "}
+            </text>
+          </box>
         )}
       </Show>
     </box>
@@ -3868,6 +3887,11 @@ function ExecuteCallView(props: { call: Accessor<ExecuteCall> }) {
     if (hover()) return theme.text.base
     return expanded() || props.call().status === "interrupted" ? expandedColor() : theme.text.muted
   })
+  // Muted like the shell row's badge, or the warning colour for a command that ran without the sandbox.
+  const badge = createMemo(() => ({
+    fg: props.call().sandbox?.warn ? theme.text.feedback.warning.base : theme.text.muted,
+    bg: theme.decrease(theme.background.base),
+  }))
 
   return (
     <box
@@ -3879,7 +3903,7 @@ function ExecuteCallView(props: { call: Accessor<ExecuteCall> }) {
         setExpanded((value) => !value)
       }}
     >
-      <ExecuteCallSummaryRow call={props.call()} expanded={expanded()} color={color()} />
+      <ExecuteCallSummaryRow call={props.call()} expanded={expanded()} color={color()} badge={badge()} />
       <Show when={expanded()}>
         <box paddingLeft={1} border={["left"]} borderColor={expandedColor()}>
           <For each={input()}>

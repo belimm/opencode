@@ -233,7 +233,7 @@ describe("TUI inline tool wrapping", () => {
       tool: "shell",
       status: "completed" as const,
       input: { command },
-      sandbox: "Sandboxed",
+      sandbox: { label: "Sandboxed", warn: false },
     })
     const row = (command: string) => (
       <box paddingLeft={3} width="100%">
@@ -242,11 +242,11 @@ describe("TUI inline tool wrapping", () => {
     )
 
     expect(await renderFrame(() => row("ls"), { width: 40, height: 2 })).toBe(
-      "   › shell [command=ls]        Sandboxed",
+      "   › shell [command=ls]       Sandboxed",
     )
     // The summary gives way, never the marker.
     expect(await renderFrame(() => row("find . -name '*.ts' -newer package.json"), { width: 40, height: 2 })).toBe(
-      "   › shell [comm...ckage.json] Sandboxed",
+      "   › shell [com...kage.json]  Sandboxed",
     )
   })
 

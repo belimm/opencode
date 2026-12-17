@@ -28,15 +28,19 @@ export type ExecuteCall = {
   status: "running" | "completed" | "error" | "interrupted"
   input?: Record<string, unknown>
   /** The row's marker when the call carries a sandbox record. */
-  sandbox?: string
+  sandbox?: SandboxMarker
 }
 
-/** A shell row's marker for the sandbox record in its call's metadata; a call without a record gets none. */
-export function sandboxLabel(value: unknown) {
+/** A shell row's marker. `warn` is set for a command that ran without the sandbox; the row draws it in the warning colour. */
+export type SandboxMarker = { label: string; warn: boolean }
+
+/** The marker for the sandbox record in a shell call's metadata; a call without a record gets none. */
+export function sandboxMarker(value: unknown): SandboxMarker | undefined {
   if (!isRecord(value) || typeof value.active !== "boolean") return
-  if (value.active) return value.network === "off" ? "Sandboxed, network off" : "Sandboxed"
-  if (value.escalated === true) return "Outside sandbox (approved)"
-  return typeof value.reason === "string" && value.reason !== "" ? `Not sandboxed: ${value.reason}` : "Not sandboxed"
+  if (value.active) return { label: value.network === "off" ? "Sandboxed · no network" : "Sandboxed", warn: false }
+  if (value.escalated === true) return { label: "Outside sandbox · approved", warn: true }
+  const reason = typeof value.reason === "string" && value.reason !== "" ? ` · ${value.reason}` : ""
+  return { label: `Not sandboxed${reason}`, warn: true }
 }
 
 export function executeCalls(value: unknown): ExecuteCall[] {
@@ -50,7 +54,7 @@ export function executeCalls(value: unknown): ExecuteCall[] {
       (status !== "running" && status !== "completed" && status !== "error" && status !== "interrupted")
     )
       return []
-    const sandbox = isRecord(call.metadata) ? sandboxLabel(call.metadata.sandbox) : undefined
+    const sandbox = isRecord(call.metadata) ? sandboxMarker(call.metadata.sandbox) : undefined
     return [
       {
         tool,

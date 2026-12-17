@@ -6,7 +6,7 @@ import {
   finiteNumber,
   fitExecuteCallSummary,
   primitiveInputSummary,
-  sandboxLabel,
+  sandboxMarker,
   toolDisplayMetadata,
   webSearchProviderLabel,
 } from "../../src/util/tool-display"
@@ -23,22 +23,24 @@ test("normalizes shared tool primitives", () => {
   expect(primitiveInputSummary({ path: "src/a.ts", line: 2 }, ["path"])).toBe("[line=2]")
 })
 
-describe("sandboxLabel", () => {
+describe("sandboxMarker", () => {
   test("says how a command was confined, or why it was not", () => {
-    expect(sandboxLabel({ active: true, network: "on" })).toBe("Sandboxed")
-    expect(sandboxLabel({ active: true, network: "off" })).toBe("Sandboxed, network off")
-    expect(sandboxLabel({ active: false, escalated: true, reason: "needs the keychain" })).toBe(
-      "Outside sandbox (approved)",
-    )
-    expect(sandboxLabel({ active: false, reason: "the sandbox needs macOS" })).toBe(
-      "Not sandboxed: the sandbox needs macOS",
-    )
-    expect(sandboxLabel({ active: false })).toBe("Not sandboxed")
+    expect(sandboxMarker({ active: true, network: "on" })).toEqual({ label: "Sandboxed", warn: false })
+    expect(sandboxMarker({ active: true, network: "off" })).toEqual({ label: "Sandboxed · no network", warn: false })
+    expect(sandboxMarker({ active: false, escalated: true, reason: "needs the keychain" })).toEqual({
+      label: "Outside sandbox · approved",
+      warn: true,
+    })
+    expect(sandboxMarker({ active: false, reason: "the sandbox needs macOS" })).toEqual({
+      label: "Not sandboxed · the sandbox needs macOS",
+      warn: true,
+    })
+    expect(sandboxMarker({ active: false })).toEqual({ label: "Not sandboxed", warn: true })
   })
 
   test("marks nothing for a call without a record", () => {
     for (const value of [undefined, null, "on", {}, { active: "yes" }, [true]])
-      expect(sandboxLabel(value)).toBeUndefined()
+      expect(sandboxMarker(value)).toBeUndefined()
   })
 
   test("reaches a Code Mode row through the call's own metadata", () => {
@@ -49,7 +51,7 @@ describe("sandboxLabel", () => {
         { tool: "read", status: "completed", input: { path: "a.ts" } },
       ]),
     ).toEqual([
-      { tool: "shell", status: "completed", input: { command: "ls" }, sandbox: "Sandboxed" },
+      { tool: "shell", status: "completed", input: { command: "ls" }, sandbox: { label: "Sandboxed", warn: false } },
       { tool: "shell", status: "completed", input: { command: "ls" } },
       { tool: "read", status: "completed", input: { path: "a.ts" } },
     ])
