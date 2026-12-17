@@ -995,24 +995,29 @@ const layer = () =>
         const settings = (yield* config.entries()).findLast(
           (entry): entry is Document => entry.type === "document" && entry.info.experimental?.sandbox !== undefined,
         )?.info.experimental?.sandbox
-        const home = yield* fs.resolve(global.home)
-        const project = yield* fs.resolve(location.project.directory)
-        const real = (paths: readonly string[]) => Effect.forEach(paths, (item) => fs.resolve(item))
-        const policy: ShellSandbox.Policy = {
-          writable: yield* real([
-            project,
-            ...request.tempRoots,
-            ...ShellSandbox.caches.map((folder) => path.join(home, folder)),
-            ...(settings?.write ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
-          ]),
-          guarded: ShellSandbox.configPaths(yield* fs.resolve(location.directory)),
-          unreadable: yield* real([
-            ...ShellSandbox.secrets.map((folder) => path.join(home, folder)),
-            ...(settings?.deny_read ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
-          ]),
-          network: settings?.network ?? "on",
-        }
-        return { status: { active: true, network: policy.network }, policy, env_allow: settings?.env_allow ?? [] }
+        const network = settings?.network ?? "on"
+        // Not run here: resolving the paths takes a file-system call for each, and with those ahead of the hooks,
+        // commands started together reached their hooks in any order. `create` runs it after them.
+        const policy = Effect.gen(function* () {
+          const home = yield* fs.resolve(global.home)
+          const project = yield* fs.resolve(location.project.directory)
+          const real = (paths: readonly string[]) => Effect.forEach(paths, (item) => fs.resolve(item))
+          return {
+            writable: yield* real([
+              project,
+              ...request.tempRoots,
+              ...ShellSandbox.caches.map((folder) => path.join(home, folder)),
+              ...(settings?.write ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
+            ]),
+            guarded: ShellSandbox.configPaths(yield* fs.resolve(location.directory)),
+            unreadable: yield* real([
+              ...ShellSandbox.secrets.map((folder) => path.join(home, folder)),
+              ...(settings?.deny_read ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
+            ]),
+            network,
+          } satisfies ShellSandbox.Policy
+        })
+        return { status: { active: true, network }, policy, env_allow: settings?.env_allow ?? [] }
       })
 
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(
@@ -1044,7 +1049,7 @@ const layer = () =>
         const id = Shell.ID.ascending()
         const args = ShellSelect.args(invocation.shell, invocation.command)
         // Wrapped after the hooks and `before`, which settle the shell and the command and may ask for permission.
-        const sandbox = confined?.policy ? ShellSandbox.wrap(confined.policy, invocation.shell, args) : undefined
+        const sandbox = confined?.policy ? ShellSandbox.wrap(yield* confined.policy, invocation.shell, args) : undefined
         const storagePath = target.local
           ? path.join(outputDir, `${id}.out`)
           : yield* ShellCapture.remoteStoragePath(target, invocation.cwd, location.project.id, id)
