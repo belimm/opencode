@@ -218,7 +218,9 @@ describe("Shell.create with the sandbox", () => {
             expect(param(args, "SEAL_0")).toBe(path.join(home, path.relative(Global.Path.home, Global.Path.cache)))
             expect(param(args, "SEAL_1")).toBeUndefined()
             expect(param(args, "UNREADABLE_0")).toBe(path.join(home, ".ssh"))
-            expect(param(args, `UNREADABLE_${ShellSandbox.secrets.length}`)).toBeUndefined()
+            // After the credential folders, the app's own state folder, and nothing else.
+            expect(param(args, `UNREADABLE_${ShellSandbox.secrets.length}`)).toBe(path.join(realpathSync(env.data), "state"))
+            expect(param(args, `UNREADABLE_${1 + ShellSandbox.secrets.length}`)).toBeUndefined()
             expect(args[1]).not.toContain("network")
             // The shell stays the one the command runs in, and the status survives a restart with the metadata.
             expect(info.shell).toBe("/bin/sh")
@@ -387,10 +389,11 @@ describe("Shell.create with the sandbox", () => {
             const unreadable = argsOf(env.created()[0]?.args).flatMap((item) =>
               item.startsWith("UNREADABLE_") ? [item.slice(item.indexOf("=") + 1)] : [],
             )
-            // After the credential folders: the two files, and none of the folders beside them.
+            // After the credential folders: the two files, none of the folders beside them, then the state folder.
             expect(unreadable.slice(ShellSandbox.secrets.length).toSorted()).toEqual([
               path.join(data, "opencode.db"),
               path.join(data, "opencode.db-wal"),
+              path.join(data, "state"),
             ])
           }),
         )

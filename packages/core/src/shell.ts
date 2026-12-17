@@ -1024,6 +1024,10 @@ const layer = () =>
               ...ShellSandbox.secrets.map((folder) => path.join(home, folder)),
               ...(settings?.deny_read ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
               ...store.map((entry) => path.join(global.data, entry.name)),
+              // The app's state: the password of its own local API when it runs as a shared service, and the key
+              // paired machines trust. A command that had the password could start commands through that API,
+              // which does not confine them.
+              global.state,
             ]),
             network,
           } satisfies ShellSandbox.Policy

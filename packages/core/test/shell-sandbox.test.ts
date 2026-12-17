@@ -421,6 +421,28 @@ suite("the shell sandbox, with real commands", () => {
     }),
   )
 
+  it.live("blocks reading the app's state folder", () =>
+    Effect.gen(function* () {
+      const space = yield* world
+      const service = space.at("app", "state", "service.json")
+      fs.mkdirSync(path.dirname(service), { recursive: true })
+      fs.writeFileSync(service, '{"password":"fake-service-password"}\n')
+      yield* withShell(space, (shell) =>
+        Effect.gen(function* () {
+          const shown = yield* run(shell, space, `cat ${q(service)}`)
+          refused(shown)
+          expect(shown.output).not.toContain("fake-service-password")
+          refused(yield* run(shell, space, `ls ${q(space.at("app", "state"))}`))
+          refused(yield* run(shell, space, `cp ${q(service)} ./service.json`))
+          refused(yield* run(shell, space, `echo x > ${q(space.at("app", "state", "new.json"))}`))
+        }),
+      )
+      const copied = space.at("project", "service.json")
+      expect(exists(copied) ? read(copied) : "").not.toContain("fake-service-password")
+      expect(exists(space.at("app", "state", "new.json"))).toBe(false)
+    }),
+  )
+
   it.live("keeps the app's own cache from being written, inside a folder the command can write", () =>
     Effect.gen(function* () {
       const space = yield* world
