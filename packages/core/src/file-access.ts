@@ -4,6 +4,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Array, Context, Effect, Layer, Schema } from "effect"
+import { readlinkSync } from "fs"
 import path from "path"
 import { Environments } from "./environments.js"
 import { Environment } from "./environment/index.js"
@@ -103,7 +104,7 @@ export interface Interface {
   /**
    * Approve external directories in one batch, preserving first-seen resource order. A `write` is marked required
    * while the shell sandbox is on, so the user answers it: auto mode leaves it alone, and an allow-everything rule
-   * does not grant it.
+   * does not grant it. Such a write is also asked for where it lands, when a link inside the project leads out of it.
    */
   readonly authorizeExternal: (
     targets: readonly Target[],
@@ -131,6 +132,29 @@ export const resolvePath = (directory: string, input: string, home = Global.Path
       : normalized.startsWith("~/") || (process.platform === "win32" && normalized.startsWith("~\\"))
         ? path.join(home, normalized.slice(2))
         : normalized,
+  )
+}
+
+/**
+ * Where a write to `file` lands, with links followed. A part that does not exist yet stays under the real path of
+ * its folder, and a link to a file that does not exist yet leads to that file, because a write through it makes it.
+ */
+const landing = (files: Environment.Files, file: string): Effect.Effect<string> => {
+  const realpath = files.realpath
+  const parent = path.dirname(file)
+  if (!realpath || parent === file) return Effect.succeed(file)
+  const under = (name: string) => Effect.map(landing(files, parent), (folder) => path.resolve(folder, name))
+  return realpath(file).pipe(
+    Effect.catchTag("Environment.NotFound", () =>
+      Effect.try(() => readlinkSync(file)).pipe(
+        Effect.matchEffect({
+          onFailure: () => under(path.basename(file)),
+          onSuccess: (link) => Effect.flatMap(under(link), (to) => landing(files, to)),
+        }),
+      ),
+    ),
+    // Anything else, such as links that lead back to themselves, is left as written: a write there fails too.
+    Effect.orElseSucceed(() => file),
   )
 }
 
@@ -381,22 +405,39 @@ const layer = Layer.effect(
       } satisfies Target
     })
 
+    // A link inside the project can lead out of it, and a command in the sandbox can make one. A target that lands
+    // outside is answered as the place it lands in; one that stays inside is left as it was resolved.
+    const land = Effect.fnUntraced(function* (target: Target): Effect.fn.Return<Target, Environment.Failed> {
+      if (target.externalDirectory !== undefined || !target.environment.local) return target
+      const files = target.environment.files
+      const real = yield* landing(files, target.absolute)
+      if (real === target.absolute) return target
+      // The same two roots `resolve` calls internal, as real paths, so a project reached through a link stays inside.
+      const workingDirectory = yield* currentWorkingDirectory
+      const worktree = yield* landing(files, path.resolve(location.project.directory))
+      const inside =
+        (workingDirectory.environment.id === environment.id &&
+          FSUtil.contains(yield* landing(files, workingDirectory.absolute), real)) ||
+        (worktree !== path.parse(worktree).root && FSUtil.contains(worktree, real))
+      return inside ? target : yield* resolve({ path: real, kind: "file" })
+    })
+
     const authorizeExternal = Effect.fn("FileAccess.authorizeExternal")(function* (
-      targets: readonly Target[],
+      given: readonly Target[],
       context: Invocation,
       metadata?: Permission.AssertInput["metadata"],
       options?: { readonly write?: boolean },
     ) {
-      const request = externalDirectoryRequest(targets)
-      if (!request) return
       // The shell sandbox keeps a command from writing outside the project, and a file tool is the other way to do
       // it. Where the sandbox applies, the request for such a write is the user's to answer, in auto mode and under
       // an allow-everything rule too; an allow rule for `external_directory` itself still grants it.
+      const sandboxed =
+        options?.write === true && process.platform === "darwin" && (yield* flags.enabled("shell_sandbox"))
+      const targets = sandboxed ? yield* Effect.forEach(given, land) : given
+      const request = externalDirectoryRequest(targets)
+      if (!request) return
       const required =
-        options?.write === true &&
-        process.platform === "darwin" &&
-        targets.some((target) => target.externalDirectory !== undefined && target.environment.local) &&
-        (yield* flags.enabled("shell_sandbox"))
+        sandboxed && targets.some((target) => target.externalDirectory !== undefined && target.environment.local)
       const details = required ? { ...metadata, required: true } : metadata
       const toInput = (item: NonNullable<ReturnType<typeof externalDirectoryRequest>>) => ({
         ...item,

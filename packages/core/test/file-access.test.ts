@@ -240,6 +240,62 @@ describe("FileAccess.authorizeExternal for a write", () => {
   })
 })
 
+describe("FileAccess.authorizeExternal for a write through a link", () => {
+  // Three links in the project: to a folder outside, to a file outside that does not exist yet, and to the project.
+  const linked = Effect.gen(function* () {
+    const external = yield* tmpdirScoped()
+    const location = yield* Location.Service
+    const access = yield* FileAccess.Service
+    const outside = yield* Effect.promise(async () => {
+      await fs.symlink(external.path, path.join(location.directory, "out"))
+      await fs.symlink(path.join(external.path, "new.txt"), path.join(location.directory, "new.txt"))
+      await fs.symlink(location.directory, path.join(location.directory, "self"))
+      return fs.realpath(external.path)
+    })
+    return { access, outside }
+  })
+  // What a call for `file` asked. Every one of these paths is inside the project as it is written.
+  const ask = (
+    requests: Permission.AssertInput[],
+    access: FileAccess.Interface,
+    file: string,
+    options?: { readonly write?: boolean },
+  ) =>
+    Effect.gen(function* () {
+      requests.length = 0
+      const target = yield* access.resolve({ path: file, kind: "file" })
+      expect(target.externalDirectory).toBeUndefined()
+      yield* access.authorizeExternal([target], invocation, undefined, options)
+      return requests.map((request) => [request.action, request.resources, request.metadata])
+    })
+
+  const darwin = process.platform === "darwin" ? it.live : it.live.skip
+  darwin("asks for the place the link leads to while the shell sandbox is on", () => {
+    const requests: Permission.AssertInput[] = []
+    return Effect.gen(function* () {
+      const { access, outside } = yield* linked
+      const asked = [["external_directory", [slash(path.join(outside, "*"))], { required: true }]]
+      expect(yield* ask(requests, access, "out/notes.txt", { write: true })).toEqual(asked)
+      // A write through a link to a missing file would make that file.
+      expect(yield* ask(requests, access, "new.txt", { write: true })).toEqual(asked)
+      // A link that stays in the project, and a plain file, ask for nothing.
+      expect(yield* ask(requests, access, "self/notes.txt", { write: true })).toEqual([])
+      expect(yield* ask(requests, access, "notes.txt", { write: true })).toEqual([])
+      // A read is left as it was.
+      expect(yield* ask(requests, access, "out/notes.txt")).toEqual([])
+    }).pipe(provide(requests), Effect.provideService(Flag.Overrides, "shell_sandbox"))
+  })
+
+  it.live("follows no link while the shell sandbox is off", () => {
+    const requests: Permission.AssertInput[] = []
+    return Effect.gen(function* () {
+      const { access } = yield* linked
+      expect(yield* ask(requests, access, "out/notes.txt", { write: true })).toEqual([])
+      expect(yield* ask(requests, access, "new.txt", { write: true })).toEqual([])
+    }).pipe(provide(requests), Effect.provideService(Flag.Overrides, undefined))
+  })
+})
+
 describe("FileAccess.resolve", () => {
   it.live("skips remote stat RPCs when resolving inside a paired machine's working directory", () =>
     Effect.gen(function* () {
