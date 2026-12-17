@@ -1002,6 +1002,13 @@ const layer = () =>
           const home = yield* fs.resolve(global.home)
           const project = yield* fs.resolve(location.project.directory)
           const real = (paths: readonly string[]) => Effect.forEach(paths, (item) => fs.resolve(item))
+          // The app's own store. The files at the top of its data folder are its databases, which hold every stored
+          // provider key and every session. The folders beside them stay readable, because a command works in them:
+          // worktrees, cloned references and saved command output.
+          const store = yield* fs.readDirectoryEntries(global.data).pipe(
+            Effect.map((entries) => entries.filter((entry) => entry.type === "File")),
+            Effect.orElseSucceed(() => []),
+          )
           return {
             writable: yield* real([
               project,
@@ -1013,6 +1020,7 @@ const layer = () =>
             unreadable: yield* real([
               ...ShellSandbox.secrets.map((folder) => path.join(home, folder)),
               ...(settings?.deny_read ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
+              ...store.map((entry) => path.join(global.data, entry.name)),
             ]),
             network,
           } satisfies ShellSandbox.Policy

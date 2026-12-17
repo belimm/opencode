@@ -387,6 +387,40 @@ suite("the shell sandbox, with real commands", () => {
     }),
   )
 
+  it.live("blocks reading the app's own database, and leaves the folders beside it readable", () =>
+    Effect.gen(function* () {
+      const space = yield* world
+      const database = space.at("app", "data", "opencode.db")
+      const reference = space.at("app", "data", "repos", "example", "readme.md")
+      fs.mkdirSync(path.dirname(reference), { recursive: true })
+      fs.writeFileSync(database, "fake-stored-key\n")
+      fs.writeFileSync(`${database}-wal`, "fake-stored-key\n")
+      fs.writeFileSync(reference, "reference\n")
+      yield* withShell(space, (shell) =>
+        Effect.gen(function* () {
+          for (const file of [database, `${database}-wal`]) {
+            const shown = yield* run(shell, space, `cat ${q(file)}`)
+            refused(shown)
+            expect(shown.output).not.toContain("fake-stored-key")
+          }
+          refused(yield* run(shell, space, `cp ${q(database)} ./copied.db`))
+          refused(yield* run(shell, space, `ln ${q(database)} ./linked.db`))
+          refused(yield* run(shell, space, `echo x >> ${q(database)}`))
+
+          // A cloned reference, like a worktree or saved command output, is in a folder there and stays readable.
+          const open = yield* run(shell, space, `cat ${q(reference)}`)
+          expect(open).toMatchObject({ exit: 0 })
+          expect(open.output.trim()).toBe("reference")
+        }),
+      )
+      expect(read(database)).toBe("fake-stored-key\n")
+      for (const name of ["copied.db", "linked.db"]) {
+        const file = space.at("project", name)
+        expect(exists(file) ? read(file) : "").not.toContain("fake-stored-key")
+      }
+    }),
+  )
+
   it.live("lets a command write in the temp root it was given and in a package cache", () =>
     Effect.gen(function* () {
       const space = yield* world

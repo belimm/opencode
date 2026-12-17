@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { realpathSync } from "node:fs"
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Effect, Schema } from "effect"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
@@ -358,6 +358,31 @@ describe("Shell.create with the sandbox", () => {
             expect(param(args, `UNREADABLE_${ShellSandbox.secrets.length}`)).toBe(path.join(home, ".kube"))
             expect(args[1]).toContain("(deny network*)")
             expect(info.metadata).toEqual({ sandbox: { active: true, network: "off" } })
+          }),
+        )
+        .pipe(usable)
+    }),
+  )
+
+  it.live("keeps the files at the top of the app's data folder unreadable, and leaves its folders to the command", () =>
+    Effect.gen(function* () {
+      const env = yield* daemonShells()
+      const data = realpathSync(env.data)
+      writeFileSync(path.join(data, "opencode.db"), "")
+      writeFileSync(path.join(data, "opencode.db-wal"), "")
+      mkdirSync(path.join(data, "worktree"))
+      yield* env
+        .withShell(env.directory, (shell) =>
+          Effect.gen(function* () {
+            yield* shell.create({ shell: "/bin/sh", command: "echo hi", sandbox: { tempRoots: [] } })
+            const unreadable = argsOf(env.created()[0]?.args).flatMap((item) =>
+              item.startsWith("UNREADABLE_") ? [item.slice(item.indexOf("=") + 1)] : [],
+            )
+            // After the credential folders: the two files, and none of the folders beside them.
+            expect(unreadable.slice(ShellSandbox.secrets.length).toSorted()).toEqual([
+              path.join(data, "opencode.db"),
+              path.join(data, "opencode.db-wal"),
+            ])
           }),
         )
         .pipe(usable)
