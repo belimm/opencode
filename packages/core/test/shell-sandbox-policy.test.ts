@@ -15,6 +15,7 @@ import { it } from "./lib/effect"
 const policy: ShellSandbox.Policy = {
   writable: ["/work/project", "/private/tmp"],
   guarded: ["/work/project/opencode.json"],
+  sealed: ["/Users/me/.cache/opencode"],
   unreadable: ["/Users/me/.ssh"],
   network: "off",
 }
@@ -40,6 +41,9 @@ describe("ShellSandbox.wrap", () => {
         "(deny file-write* file-link",
         '  (literal (param "GUARD_0"))',
         ")",
+        "(deny file-write* file-link",
+        '  (subpath (param "SEAL_0"))',
+        ")",
         "(deny file-read* file-write* file-link file-clone",
         '  (subpath (param "UNREADABLE_0"))',
         ")",
@@ -56,6 +60,8 @@ describe("ShellSandbox.wrap", () => {
       "-D",
       "GUARD_0=/work/project/opencode.json",
       "-D",
+      "SEAL_0=/Users/me/.cache/opencode",
+      "-D",
       "UNREADABLE_0=/Users/me/.ssh",
       "/bin/zsh",
       "-c",
@@ -68,7 +74,7 @@ describe("ShellSandbox.wrap", () => {
   })
 
   test("writes no rule for an empty list, which would otherwise apply to every path", () => {
-    const profile = ShellSandbox.wrap({ ...policy, guarded: [], unreadable: [] }, "/bin/sh", []).args[1]
+    const profile = ShellSandbox.wrap({ ...policy, guarded: [], sealed: [], unreadable: [] }, "/bin/sh", []).args[1]
     expect(profile).not.toContain("GUARD")
     expect(profile).not.toContain("file-read*")
     // Every rule that denies writes to named files is gone; the blanket one before the allow list stays.
@@ -208,6 +214,9 @@ describe("Shell.create with the sandbox", () => {
             expect(param(args, `WRITE_${1 + ShellSandbox.caches.length}`)).toBe(path.join(home, "go/pkg/mod"))
             expect(param(args, `WRITE_${2 + ShellSandbox.caches.length}`)).toBeUndefined()
             expect(param(args, "GUARD_0")).toBe(path.join(project, "opencode.json"))
+            // The app's own cache, which is inside one of the package caches above.
+            expect(param(args, "SEAL_0")).toBe(path.join(home, path.relative(Global.Path.home, Global.Path.cache)))
+            expect(param(args, "SEAL_1")).toBeUndefined()
             expect(param(args, "UNREADABLE_0")).toBe(path.join(home, ".ssh"))
             expect(param(args, `UNREADABLE_${ShellSandbox.secrets.length}`)).toBeUndefined()
             expect(args[1]).not.toContain("network")

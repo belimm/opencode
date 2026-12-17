@@ -38,6 +38,8 @@ export type Policy = {
   readonly writable: readonly string[]
   /** Files it cannot write, even inside a writable folder. */
   readonly guarded: readonly string[]
+  /** Folders it cannot write in, even inside a writable folder. */
+  readonly sealed: readonly string[]
   /** Paths it can neither read nor write. */
   readonly unreadable: readonly string[]
   /** `off` leaves only connections to this machine. */
@@ -133,6 +135,7 @@ export function wrap(policy: Policy, shell: string, args: readonly string[]) {
     paths.map((value, index) => ({ name: `${prefix}_${index}`, value }))
   const writable = params("WRITE", policy.writable)
   const guarded = params("GUARD", policy.guarded)
+  const sealed = params("SEAL", policy.sealed)
   const unreadable = params("UNREADABLE", policy.unreadable)
   // A rule without a filter would apply to every path, so an empty list writes no rule at all.
   const deny = (operations: string, filter: string, list: typeof writable) =>
@@ -159,6 +162,7 @@ export function wrap(policy: Policy, shell: string, args: readonly string[]) {
         '  (regex #"^/dev/tty")',
         '  (regex #"^/dev/fd/"))',
         ...deny("file-write* file-link", "literal", guarded),
+        ...deny("file-write* file-link", "subpath", sealed),
         ...deny("file-read* file-write* file-link file-clone", "subpath", unreadable),
         // Each address filter goes with the operation that has that address. On `network*`, a filter on the local
         // address also matched a connection going out, whatever host it was for.
@@ -170,7 +174,7 @@ export function wrap(policy: Policy, shell: string, args: readonly string[]) {
             ]
           : []),
       ].join("\n"),
-      ...[...writable, ...guarded, ...unreadable].flatMap((param) => ["-D", `${param.name}=${param.value}`]),
+      ...[...writable, ...guarded, ...sealed, ...unreadable].flatMap((param) => ["-D", `${param.name}=${param.value}`]),
       shell,
       ...args,
     ],

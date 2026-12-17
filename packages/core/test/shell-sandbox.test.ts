@@ -421,6 +421,39 @@ suite("the shell sandbox, with real commands", () => {
     }),
   )
 
+  it.live("keeps the app's own cache from being written, inside a folder the command can write", () =>
+    Effect.gen(function* () {
+      const space = yield* world
+      const bin = space.at("app", "cache", "bin")
+      const program = path.join(bin, "tool")
+      fs.mkdirSync(bin, { recursive: true })
+      fs.writeFileSync(program, "original\n")
+      yield* withShell(
+        space,
+        (shell) =>
+          Effect.gen(function* () {
+            refused(yield* run(shell, space, `echo changed > ${q(program)}`))
+            refused(yield* run(shell, space, `echo new > ${q(path.join(bin, "added"))}`))
+            refused(yield* run(shell, space, `rm ${q(program)}`))
+            refused(yield* run(shell, space, `mv ${q(bin)} ${q(space.at("app", "moved"))}`))
+            // A second path to the program would let a write through.
+            refused(yield* run(shell, space, `ln ${q(program)} alias && echo changed > alias`))
+
+            // It can still be read, and the folder around the cache is the command's to write.
+            const shown = yield* run(shell, space, `cat ${q(program)}`)
+            expect(shown).toMatchObject({ exit: 0 })
+            expect(shown.output.trim()).toBe("original")
+            expect(yield* run(shell, space, `echo ok > ${q(space.at("app", "beside.txt"))}`)).toMatchObject({ exit: 0 })
+          }),
+        // The app's cache is inside a package cache folder in real use. Here the setting puts it inside a writable one.
+        { settings: { write: [space.at("app")] } },
+      )
+      expect(read(program)).toBe("original\n")
+      expect(fs.readdirSync(bin)).toEqual(["tool"])
+      expect(read(space.at("app", "beside.txt"))).toBe("ok\n")
+    }),
+  )
+
   it.live("lets a command write in the temp root it was given and in a package cache", () =>
     Effect.gen(function* () {
       const space = yield* world

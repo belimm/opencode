@@ -1017,6 +1017,9 @@ const layer = () =>
               ...(settings?.write ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
             ]),
             guarded: ShellSandbox.configPaths(yield* fs.resolve(location.directory)),
+            // The app's own cache is under a package cache folder, and holds what the app itself runs later, outside
+            // any sandbox: the programs it downloaded and the packages it loads.
+            sealed: yield* real([global.cache]),
             unreadable: yield* real([
               ...ShellSandbox.secrets.map((folder) => path.join(home, folder)),
               ...(settings?.deny_read ?? []).map((entry) => ShellSandbox.expand(entry, home, project)),
