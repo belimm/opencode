@@ -102,7 +102,8 @@ export interface Interface {
   readonly resolve: (input: ResolveInput) => Effect.Effect<Target, Environment.Failed>
   /**
    * Approve external directories in one batch, preserving first-seen resource order. A `write` is marked required
-   * while the shell sandbox is on, so auto mode leaves it for the user to answer.
+   * while the shell sandbox is on, so the user answers it: auto mode leaves it alone, and an allow-everything rule
+   * does not grant it.
    */
   readonly authorizeExternal: (
     targets: readonly Target[],
@@ -389,7 +390,8 @@ const layer = Layer.effect(
       const request = externalDirectoryRequest(targets)
       if (!request) return
       // The shell sandbox keeps a command from writing outside the project, and a file tool is the other way to do
-      // it. Where the sandbox applies, the request for such a write is the user's to answer, in auto mode too.
+      // it. Where the sandbox applies, the request for such a write is the user's to answer, in auto mode and under
+      // an allow-everything rule too; an allow rule for `external_directory` itself still grants it.
       const required =
         options?.write === true &&
         process.platform === "darwin" &&

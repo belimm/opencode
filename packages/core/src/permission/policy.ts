@@ -14,6 +14,8 @@ export interface EvaluateOptions {
   readonly caseInsensitive?: boolean
   /** Whether file paths on a paired machine ignore case by default, when known from its worker's hello. */
   readonly machineCaseInsensitive?: (machine: string) => boolean | undefined
+  /** Treat the action as one of `explicitActions` for this evaluation: only an allow rule naming it grants it. */
+  readonly explicit?: boolean
 }
 
 /** macOS and Windows volumes ignore case by default, so `.OPENCODE/x` opens `.opencode/x`; rules for file paths must match it too. */
@@ -61,8 +63,9 @@ export function isUniversalPattern(pattern: string): boolean {
  */
 export const explicitActions = ["artifact_publish", "shell_unsandboxed"]
 
-function matchesAction(rule: Permission.Rule, action: string) {
-  if (rule.effect === "allow" && rule.action !== action && explicitActions.includes(action)) return false
+function matchesAction(rule: Permission.Rule, action: string, options?: EvaluateOptions) {
+  const explicit = options?.explicit === true || explicitActions.includes(action)
+  if (rule.effect === "allow" && rule.action !== action && explicit) return false
   return Wildcard.match(action, rule.action)
 }
 
@@ -108,7 +111,9 @@ function matchLast(
   options?: EvaluateOptions,
 ): Permission.Rule | undefined {
   const ignoreCase = ignoresCase(action, resource, options)
-  return rules.findLast((rule) => matchesAction(rule, action) && Wildcard.match(resource, rule.resource, ignoreCase))
+  return rules.findLast(
+    (rule) => matchesAction(rule, action, options) && Wildcard.match(resource, rule.resource, ignoreCase),
+  )
 }
 
 function evaluateRule(

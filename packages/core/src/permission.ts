@@ -254,13 +254,16 @@ const layer = Layer.effect(
     const evaluateInput = Effect.fnUntraced(function* (input: AssertInput) {
       const statements = ManagedPolicy.statements(yield* config.entries())
       const base = yield* configured(input.sessionID, input.agent)
-      if (PermissionPolicy.evaluateAll(base, input.action, input.resources, options) === "deny")
+      // A request marked required is the user's to answer: "allow everything" does not grant it, a rule naming its
+      // action does. The shell sandbox marks a file-tool write outside the project this way.
+      const scoped = input.metadata?.required === true ? { ...options, explicit: true } : options
+      if (PermissionPolicy.evaluateAll(base, input.action, input.resources, scoped) === "deny")
         return { effect: "deny" as const, policy: base }
       const policy = ManagedPolicy.toolPolicy(statements, input, options)
       if (policy?.effect === "deny") return { effect: "deny" as const, message: policy.message, policy: base }
       const saveDenied = ManagedPolicy.saveDenied(statements, input, options)
       const effective = saveDenied ? base : PermissionPolicy.fallback(base, yield* savedPolicy())
-      const effect = PermissionPolicy.evaluateAll(effective, input.action, input.resources, options)
+      const effect = PermissionPolicy.evaluateAll(effective, input.action, input.resources, scoped)
       const event = yield* hooks.trigger("permission", "evaluate", {
         sessionID: input.sessionID,
         agent: input.agent,
@@ -289,7 +292,7 @@ const layer = Layer.effect(
         effect === "ask" ? PermissionPolicy.override(effective, unattended) : PermissionPolicy.fromRules(unattended)
       if (
         (effect === "ask" || input.resources.length > 0) &&
-        PermissionPolicy.evaluateAll(settled, input.action, input.resources, options) === "allow"
+        PermissionPolicy.evaluateAll(settled, input.action, input.resources, scoped) === "allow"
       )
         return { effect: "allow" as const, policy: effective }
       return {

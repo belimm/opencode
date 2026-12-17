@@ -165,6 +165,19 @@ test("asks before a command runs outside the sandbox even under a blanket allow"
   expect(outside(all, { action: "shell_unsandboxed", resource: "*", effect: "deny" })).toBe("deny")
 })
 
+test("lets one evaluation treat its action as explicit", () => {
+  const all = { action: "*", resource: "*", effect: "allow" } as const
+  const named = { action: "external_directory", resource: "/var/tmp/out/*", effect: "allow" } as const
+  const outside = (explicit: boolean, ...rules: Permission.Rule[]) =>
+    Permission.Policy.evaluate(Permission.Policy.fromRules(rules), "external_directory", "/var/tmp/out/*", { explicit })
+      .effect
+  expect(outside(false, all)).toBe("allow")
+  expect(outside(true, all)).toBe("ask")
+  expect(outside(true, all, named)).toBe("allow")
+  expect(outside(true, named, all)).toBe("allow")
+  expect(outside(true, all, { action: "external_directory", resource: "*", effect: "deny" })).toBe("deny")
+})
+
 test("leaves artifact_publish out of the rules a blanket allow scopes", () => {
   const policy = Permission.Policy.fromRules([{ action: "*", resource: "console:*", effect: "allow" }])
   expect(Permission.Policy.scopedRules(policy, "artifact_publish")).toEqual([])
@@ -793,6 +806,22 @@ describe("Permission", () => {
         resources: ["console:org_1:private"],
       })
       expect(yield* service.allows(publish)).toBe(true)
+    }),
+  )
+
+  it.effect("asks for a request marked required under a blanket allow, until a rule names its action", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "*", resource: "*", effect: "allow" }])
+      const service = yield* Permission.Service
+      const outside = { action: "external_directory", resources: ["/var/tmp/out/*"] }
+      const write = assertion({ ...outside, metadata: { required: true } })
+      expect(yield* service.allows(assertion(outside))).toBe(true)
+      expect(yield* service.allows(write)).toBe(false)
+      expect(yield* service.ask(write)).toEqual({ id: write.id, effect: "ask" })
+      expect((yield* service.get(write.id))?.metadata).toEqual({ required: true })
+      const saved = yield* PermissionSaved.Service
+      yield* saved.add({ projectID: Project.ID.global, action: "external_directory", resources: ["/var/tmp/out/*"] })
+      expect(yield* service.allows(write)).toBe(true)
     }),
   )
 
