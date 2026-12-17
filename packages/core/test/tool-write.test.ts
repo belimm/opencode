@@ -343,9 +343,10 @@ describe("WriteTool", () => {
         Effect.gen(function* () {
           yield* executeTool(registry, call({ path: "opencode.json", content: "{}" }))
           yield* executeTool(registry, call({ path: "package.json", content: "{}" }, "call-other"))
-          expect(fixture.assertions.map((input) => [input.action, input.resources, input.metadata?.required])).toEqual([
-            ["edit", ["opencode.json"], true],
-            ["edit", ["package.json"], undefined],
+          expect(fixture.assertions.map((input) => [input.resources, input.metadata?.required, input.save])).toEqual([
+            // No pattern to save: the answer for a config file is never remembered.
+            [["opencode.json"], true, undefined],
+            [["package.json"], undefined, ["*"]],
           ])
         }),
       )

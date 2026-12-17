@@ -950,9 +950,10 @@ describe("PatchTool", () => {
           Effect.gen(function* () {
             expect(yield* executeTool(registry, call(patch("opencode.json")))).toMatchObject({ status: "completed" })
             expect(yield* executeTool(registry, call(patch("package.json")))).toMatchObject({ status: "completed" })
-            expect(assertions.map((input) => [input.action, input.resources, input.metadata?.required])).toEqual([
-              ["edit", ["opencode.json"], true],
-              ["edit", ["package.json"], undefined],
+            expect(assertions.map((input) => [input.resources, input.metadata?.required, input.save])).toEqual([
+              // No pattern to save: the answer for a config file is never remembered.
+              [["opencode.json"], true, undefined],
+              [["package.json"], undefined, ["*"]],
             ])
           }),
         )

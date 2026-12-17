@@ -200,16 +200,17 @@ export const Plugin = {
                 change.target,
                 ...(change.type === "update" && change.moveTarget ? [change.moveTarget] : []),
               ])
+              // A config file the shell sandbox guards: the approval is the user's to answer, and it is never saved.
+              const required = yield* access.guarded(targets)
               yield* permission.assert({
                 action: "edit",
                 resources: [...new Set(targets.map((target) => target.resource))],
-                save: [...new Set(targets.map(FileAccess.always))],
+                save: required ? undefined : [...new Set(targets.map(FileAccess.always))],
                 metadata: {
                   filepath: targets.map((target) => target.resource).join(", "),
                   diff: patchFiles.map((file) => `${file.patch}\n`).join(""),
                   files: patchFiles,
-                  // A config file the shell sandbox guards: the approval is the user's to answer.
-                  ...((yield* access.guarded(targets)) ? { required: true } : {}),
+                  ...(required ? { required: true } : {}),
                 },
                 ...Permission.invocation(context),
               })
