@@ -296,6 +296,57 @@ describe("FileAccess.authorizeExternal for a write through a link", () => {
   })
 })
 
+describe("FileAccess.guarded", () => {
+  // Which of these paths, as written in the project, count as a config file the sandbox guards.
+  const which = Effect.gen(function* () {
+    const location = yield* Location.Service
+    const access = yield* FileAccess.Service
+    yield* Effect.promise(async () => {
+      await fs.writeFile(path.join(location.directory, "opencode.json"), "{}\n")
+      await fs.symlink("opencode.json", path.join(location.directory, "alias.json"))
+    })
+    const paths = [
+      "opencode.json",
+      "opencode.jsonc",
+      ".opencode/opencode.json",
+      "OPENCODE.JSON",
+      "alias.json",
+      "../opencode.json",
+      "package.json",
+      "nested/opencode.json",
+    ]
+    return yield* Effect.forEach(paths, (file) =>
+      Effect.gen(function* () {
+        return [file, yield* access.guarded([yield* access.resolve({ path: file, kind: "file" })])] as const
+      }),
+    )
+  })
+
+  const darwin = process.platform === "darwin" ? it.live : it.live.skip
+  darwin("names the config files of the project and of the folders above it while the shell sandbox is on", () =>
+    Effect.gen(function* () {
+      expect(yield* which).toEqual([
+        ["opencode.json", true],
+        ["opencode.jsonc", true],
+        [".opencode/opencode.json", true],
+        // The same file on a volume that ignores letter case, and the same file through a link.
+        ["OPENCODE.JSON", true],
+        ["alias.json", true],
+        ["../opencode.json", true],
+        ["package.json", false],
+        // The app does not load a config file from a folder below the project.
+        ["nested/opencode.json", false],
+      ])
+    }).pipe(provide([]), Effect.provideService(Flag.Overrides, "shell_sandbox")),
+  )
+
+  it.live("names nothing while the shell sandbox is off", () =>
+    Effect.gen(function* () {
+      expect((yield* which).filter(([, guarded]) => guarded)).toEqual([])
+    }).pipe(provide([]), Effect.provideService(Flag.Overrides, undefined)),
+  )
+})
+
 describe("FileAccess.resolve", () => {
   it.live("skips remote stat RPCs when resolving inside a paired machine's working directory", () =>
     Effect.gen(function* () {

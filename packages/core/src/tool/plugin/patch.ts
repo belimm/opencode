@@ -208,6 +208,8 @@ export const Plugin = {
                   filepath: targets.map((target) => target.resource).join(", "),
                   diff: patchFiles.map((file) => `${file.patch}\n`).join(""),
                   files: patchFiles,
+                  // A config file the shell sandbox guards: the approval is the user's to answer.
+                  ...((yield* access.guarded(targets)) ? { required: true } : {}),
                 },
                 ...Permission.invocation(context),
               })

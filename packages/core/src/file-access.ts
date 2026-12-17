@@ -13,6 +13,7 @@ import { Flag } from "./flag.js"
 import { Location } from "./location.js"
 import { Permission } from "./permission.js"
 import { Project } from "./project.js"
+import { ShellSandbox } from "./shell/sandbox.js"
 import { AbsolutePath } from "./schema.js"
 import type { SessionErrors } from "./session/error.js"
 import type { Tool } from "./tool.js"
@@ -112,6 +113,11 @@ export interface Interface {
     metadata?: Permission.AssertInput["metadata"],
     options?: { readonly write?: boolean },
   ) => Effect.Effect<void, Environment.Failed | Permission.Error | SessionErrors.NotFoundError>
+  /**
+   * Whether a write to one of these targets changes a config file the shell sandbox keeps commands from writing,
+   * while the sandbox is on. The approval for such a write is marked required, as one outside the project is.
+   */
+  readonly guarded: (targets: readonly Target[]) => Effect.Effect<boolean>
   /** Resolve a read target and obtain external-directory approval before read approval. */
   readonly authorizeRead: (
     file: string,
@@ -474,6 +480,23 @@ const layer = Layer.effect(
       yield* preAllowed ? permission.assert(warmInput) : permission.assertNotDenied(warmInput)
     })
 
+    // A command in the sandbox cannot write the project's config files, because one could change its own limits
+    // there, and the app reloads them while it runs. A file tool is the other way to write one. The paths are
+    // compared as macOS does: links followed, letter case ignored.
+    const guarded = Effect.fn("FileAccess.guarded")(function* (targets: readonly Target[]) {
+      if (process.platform !== "darwin" || !(yield* flags.enabled("shell_sandbox"))) return false
+      const config = new Set(
+        ShellSandbox.configPaths(yield* landing(environment.files, location.directory)).map((file) =>
+          file.toLowerCase(),
+        ),
+      )
+      const landed = yield* Effect.forEach(
+        targets.filter((target) => target.environment.local),
+        (target) => landing(target.environment.files, target.absolute),
+      )
+      return landed.some((file) => config.has(file.toLowerCase()))
+    })
+
     const authorizeRead = Effect.fn("FileAccess.authorizeRead")(function* (
       file: string,
       context: Invocation,
@@ -503,7 +526,7 @@ const layer = Layer.effect(
       return target
     })
 
-    return Service.of({ locate, resolve, authorizeExternal, authorizeRead })
+    return Service.of({ locate, resolve, authorizeExternal, guarded, authorizeRead })
   }),
 )
 

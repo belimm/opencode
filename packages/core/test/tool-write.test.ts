@@ -336,6 +336,22 @@ describe("WriteTool", () => {
 
   // The shell sandbox is macOS only, so only there is the request marked.
   const darwin = process.platform === "darwin" ? sandboxIt.live : sandboxIt.live.skip
+  darwin("asks for a write to the project's config file as a required approval while the shell sandbox is on", () =>
+    withTempDir((tmp) => {
+      const fixture = makeWriteFixture()
+      return withTool(tmp.path, fixture, (registry) =>
+        Effect.gen(function* () {
+          yield* executeTool(registry, call({ path: "opencode.json", content: "{}" }))
+          yield* executeTool(registry, call({ path: "package.json", content: "{}" }, "call-other"))
+          expect(fixture.assertions.map((input) => [input.action, input.resources, input.metadata?.required])).toEqual([
+            ["edit", ["opencode.json"], true],
+            ["edit", ["package.json"], undefined],
+          ])
+        }),
+      )
+    }),
+  )
+
   darwin("asks for a write outside the project as a required approval while the shell sandbox is on", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),

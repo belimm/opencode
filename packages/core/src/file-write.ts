@@ -70,11 +70,14 @@ const layer = Layer.effect(
       context: FileAccess.Invocation,
       preview?: FileDiff.Info,
     ) {
+      // A config file the shell sandbox guards: the approval is the user's to answer, as a write outside the project is.
+      const required = yield* access.guarded([target])
+      const files = preview ? { files: [preview] } : undefined
       yield* permission.assert({
         action: "edit",
         resources: [target.resource],
         save: [FileAccess.always(target)],
-        metadata: preview ? { files: [preview] } : undefined,
+        metadata: required ? { ...files, required: true } : files,
         ...Permission.invocation(context),
       })
     })

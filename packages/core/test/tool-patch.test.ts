@@ -940,6 +940,27 @@ describe("PatchTool", () => {
 
   // The shell sandbox is macOS only, so only there is the request marked.
   const darwin = process.platform === "darwin" ? sandboxIt.live : sandboxIt.live.skip
+  darwin("asks for a patch to the project's config file as a required approval while the shell sandbox is on", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (active) => {
+        reset()
+        const patch = (file: string) => `*** Begin Patch\n*** Add File: ${file}\n+{}\n*** End Patch`
+        return withTool(active.path, (registry) =>
+          Effect.gen(function* () {
+            expect(yield* executeTool(registry, call(patch("opencode.json")))).toMatchObject({ status: "completed" })
+            expect(yield* executeTool(registry, call(patch("package.json")))).toMatchObject({ status: "completed" })
+            expect(assertions.map((input) => [input.action, input.resources, input.metadata?.required])).toEqual([
+              ["edit", ["opencode.json"], true],
+              ["edit", ["package.json"], undefined],
+            ])
+          }),
+        )
+      },
+      (active) => Effect.promise(() => active[Symbol.asyncDispose]().then(() => undefined)),
+    ),
+  )
+
   darwin("asks for a patch outside the project as a required approval while the shell sandbox is on", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
