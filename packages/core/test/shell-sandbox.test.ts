@@ -489,6 +489,29 @@ suite("the shell sandbox, with real commands", () => {
     }),
   )
 
+  it.live("lets a command serve and reach itself on this machine when the network is off", () =>
+    Effect.gen(function* () {
+      const space = yield* world
+      const code = [
+        `const net = require("net")`,
+        `const fail = (side) => (error) => (console.log(side, error.code), process.exit(1))`,
+        `const server = net.createServer((socket) => socket.end("self-ok")).on("error", fail("server"))`,
+        `server.listen(0, "127.0.0.1", () => {`,
+        `  let text = ""`,
+        `  net.connect(server.address().port, "127.0.0.1")`,
+        `    .on("error", fail("client"))`,
+        `    .on("data", (chunk) => (text += chunk))`,
+        `    .on("end", () => (console.log(text), server.close()))`,
+        `})`,
+      ].join("\n")
+      const output = yield* withShell(space, (shell) => run(shell, space, `${q(process.execPath)} -e ${q(code)}`), {
+        settings: { network: "off" },
+      })
+      expect(output).toMatchObject({ exit: 0, sandbox: { active: true, network: "off" } })
+      expect(output.output).toBe("self-ok\n")
+    }),
+  )
+
   it.live("blocks rewriting the project's config files", () =>
     Effect.gen(function* () {
       const space = yield* world

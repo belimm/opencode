@@ -44,7 +44,8 @@ describe("ShellSandbox.wrap", () => {
         '  (subpath (param "UNREADABLE_0"))',
         ")",
         "(deny network*)",
-        '(allow network* (local ip "localhost:*") (remote ip "localhost:*"))',
+        '(allow network-outbound (remote ip "localhost:*"))',
+        '(allow network-bind network-inbound (local ip "localhost:*"))',
       ].join("\n"),
     )
     expect(wrapped.args.slice(2)).toEqual([

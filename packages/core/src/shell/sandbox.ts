@@ -156,8 +156,14 @@ export function wrap(policy: Policy, shell: string, args: readonly string[]) {
         '  (regex #"^/dev/fd/"))',
         ...deny("file-write* file-link", "literal", guarded),
         ...deny("file-read* file-write* file-link file-clone", "subpath", unreadable),
+        // Each address filter goes with the operation that has that address. On `network*`, a filter on the local
+        // address also matched a connection going out, whatever host it was for.
         ...(policy.network === "off"
-          ? ["(deny network*)", '(allow network* (local ip "localhost:*") (remote ip "localhost:*"))']
+          ? [
+              "(deny network*)",
+              '(allow network-outbound (remote ip "localhost:*"))',
+              '(allow network-bind network-inbound (local ip "localhost:*"))',
+            ]
           : []),
       ].join("\n"),
       ...[...writable, ...guarded, ...unreadable].flatMap((param) => ["-D", `${param.name}=${param.value}`]),
